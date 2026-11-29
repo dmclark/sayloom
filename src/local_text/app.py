@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 import re
+import unicodedata
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC
@@ -325,6 +326,37 @@ class PersonalCorrectionCandidateRequest(PersonalCorrectionProvenance):
     correction_contract_version: str = Field(pattern=r"^personal-correction-v1$")
 
 
+class PreparedCorrectionCandidateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    correction_contract_version: Literal["personal-correction-v2"]
+    source_kind: Literal["manual_prepared"]
+    source_mode: Literal["user_confirmed"]
+    prompt_version_id: None = None
+    review_id: str
+    passage_id: str
+    draft_revision: int = Field(ge=0, le=2**63 - 1)
+    prepared_id: str
+    prepared_generation: int = Field(ge=0, le=2**63 - 1)
+    confirmation_id: str
+    before_text: str = Field(max_length=100_000)
+    after_text: str = Field(max_length=100_000)
+
+    @field_validator("review_id", "passage_id", "prepared_id", "confirmation_id")
+    @classmethod
+    def canonical_id(cls, value: str) -> str:
+        if str(UUID(value)) != value:
+            raise ValueError("binding identifiers must be canonical UUIDs")
+        return value
+
+    @field_validator("before_text", "after_text")
+    @classmethod
+    def valid_revision(cls, value: str) -> str:
+        if any(unicodedata.category(c) == "Cs" or c == "\x00" for c in value):
+            raise ValueError("invalid source revision")
+        return value
+
+
 class PersonalCorrectionReplacementRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -632,20 +664,19 @@ def create_app(
     @application.post(
         "/api/personal-corrections/entries", status_code=status.HTTP_201_CREATED
     )
-    def create_personal_correction(
-        request: PersonalCorrectionEntryCreateRequest, response: Response
-    ) -> dict[str, object]:
-        require_configuration()
-        response.headers["Cache-Control"] = "no-store"
-        try:
-            record = personal_corrections.create_entry(
-                intended_term=request.intended_term,
-                aliases=request.aliases,
-                applicability_context=request.applicability_context,
-            )
-        except PersonalCorrectionError as exc:
-            personal_correction_failure(exc)
-        return personal_correction_response(record)
+    def create_personal_correction() -> None:
+        personal_correction_version_conflict()
+
+    def personal_correction_version_conflict() -> None:
+        raise HTTPException(
+            status_code=409,
+            headers={"Cache-Control": "no-store"},
+            detail={
+                "code": "personal_correction_version_conflict",
+                "message": "This saving path is retired. Reload and review before saving.",
+                "retry_action": "Reload Sayloom and open a new Personal Correction review.",
+            },
+        )
 
     @application.put("/api/personal-corrections/entries/{entry_id}")
     def update_personal_correction(
@@ -670,39 +701,22 @@ def create_app(
 
     @application.post("/api/personal-corrections/candidates")
     def personal_correction_candidates(
-        request: PersonalCorrectionCandidateRequest, response: Response
+        request: PreparedCorrectionCandidateRequest | PersonalCorrectionCandidateRequest,
+        response: Response,
     ) -> dict[str, object]:
-        require_configuration()
+        if isinstance(request, PersonalCorrectionCandidateRequest):
+            personal_correction_version_conflict()
+        require_configuration(require_prompt=False)
         response.headers["Cache-Control"] = "no-store"
-        try:
-            active_prompt_version_id = prompts.active().id
-        except SeedStateError as exc:
-            raise HTTPException(
-                status_code=409,
-                headers={"Cache-Control": "no-store"},
-                detail={
-                    "code": "stale_personal_correction_result",
-                    "message": "The result used by this review is no longer current.",
-                    "retry_action": "Run correction again before opening this review.",
-                },
-            ) from exc
-        if (
-            request.source_mode != "user_confirmed"
-            and request.prompt_version_id != active_prompt_version_id
-        ):
-            raise HTTPException(
-                status_code=409,
-                headers={"Cache-Control": "no-store"},
-                detail={
-                    "code": "stale_personal_correction_result",
-                    "message": "The result used by this review is no longer current.",
-                    "retry_action": "Run correction again before opening this review.",
-                },
-            )
         observed_sentence, intended_sentence = missed_repair_sentences(
             request.before_text, request.after_text
         )
         return {
+            **request.model_dump(mode="json", exclude={"before_text", "after_text"}),
+            "application_instance_id": personal_corrections.application_instance_id,
+            "expected_authorization_generation": (
+                personal_corrections.read().authorization_generation
+            ),
             "candidates": [
                 repair.model_dump(mode="json")
                 for repair in lexical_repairs(request.before_text, request.after_text)
@@ -744,64 +758,12 @@ def create_app(
     def approve_personal_correction(
         request: ReviewedApproval | PersonalCorrectionApprovalRequest, response: Response
     ) -> dict[str, object]:
-        require_configuration(require_prompt=not isinstance(request, ReviewedApproval))
+        if not isinstance(request, ReviewedApproval):
+            personal_correction_version_conflict()
+        require_configuration(require_prompt=False)
         response.headers["Cache-Control"] = "no-store"
-        if isinstance(request, ReviewedApproval):
-            try:
-                result = personal_corrections.approve_reviewed_replacements(request)
-            except PersonalCorrectionError as exc:
-                personal_correction_failure(exc)
-            except SQLAlchemyError as exc:
-                raise HTTPException(
-                    status_code=503,
-                    headers={"Cache-Control": "no-store"},
-                    detail={
-                        "code": "personal_correction_save_unavailable",
-                        "message": "The Personal Correction could not be saved.",
-                        "retry_action": "Retry while this review is current.",
-                    },
-                ) from exc
-            response.status_code = status.HTTP_201_CREATED
-            return result
         try:
-            active_prompt_version_id = prompts.active().id
-        except SeedStateError as exc:
-            raise HTTPException(
-                status_code=409,
-                headers={"Cache-Control": "no-store"},
-                detail={
-                    "code": "stale_personal_correction_result",
-                    "message": "The result used by this review is no longer current.",
-                    "retry_action": "Run correction again before opening this review.",
-                },
-            ) from exc
-        if (
-            request.source_mode != "user_confirmed"
-            and request.prompt_version_id != active_prompt_version_id
-        ):
-            raise HTTPException(
-                status_code=409,
-                headers={"Cache-Control": "no-store"},
-                detail={
-                    "code": "stale_personal_correction_result",
-                    "message": "The result used by this review is no longer current.",
-                    "retry_action": "Run correction again before opening this review.",
-                },
-            )
-        try:
-            record, created = personal_corrections.approve_replacements(
-                approval_id=str(request.approval_id),
-                mappings=tuple(
-                    (mapping.observed_text, mapping.intended_text)
-                    for mapping in (request.mappings or [request.mapping])
-                ),
-                observed_sentence=request.observed_sentence,
-                intended_sentence=request.intended_sentence,
-                applicability_context=request.applicability_context,
-                source_mode=request.source_mode,
-                prompt_version_id=request.prompt_version_id,
-                correction_contract_version=request.correction_contract_version,
-            )
+            result = personal_corrections.approve_reviewed_replacements(request)
         except PersonalCorrectionError as exc:
             personal_correction_failure(exc)
         except SQLAlchemyError as exc:
@@ -814,12 +776,7 @@ def create_app(
                     "retry_action": "Retry while this review is current.",
                 },
             ) from exc
-        response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
-        result = personal_correction_response(record)
-        # Preserve the existing single-replacement API response for its callers.
-        if request.mapping is not None:
-            result["mapping"] = result["mappings"][0]
-            result["correction"] = result["corrections"][0]
+        response.status_code = status.HTTP_201_CREATED
         return result
 
     @application.post("/api/cleanup", response_model=CleanupResult)

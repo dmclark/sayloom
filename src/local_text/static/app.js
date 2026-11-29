@@ -19,7 +19,7 @@
     prepared: document.querySelector("#prepared-text"),
     correctPrepared: document.querySelector("#correct-prepared"),
     preparedOrigin: document.querySelector("#prepared-origin"),
-    preparedCorrectionDialog: document.querySelector("#prepared-correction-dialog"),
+    preparedDisplay: document.querySelector("#prepared-display"),
     preparedCorrectionForm: document.querySelector("#prepared-correction-form"),
     intendedPrepared: document.querySelector("#intended-prepared"),
     reviewPersonalCorrections: document.querySelector("#review-personal-corrections"),
@@ -78,13 +78,9 @@
     settingsManager: document.querySelector("#settings-manager"),
     personalCorrectionsToggle: document.querySelector("#personal-corrections-toggle"),
     personalCorrectionsState: document.querySelector("#personal-corrections-state"),
-    personalCorrectionForm: document.querySelector("#personal-correction-form"),
-    personalCorrectionTerm: document.querySelector("#personal-correction-term"),
-    personalCorrectionAliases: document.querySelector("#personal-correction-aliases"),
-    personalCorrectionContext: document.querySelector("#personal-correction-context"),
     personalCorrectionsEmpty: document.querySelector("#personal-corrections-empty"),
     personalCorrectionList: document.querySelector("#personal-correction-list"),
-    missedRepairDialog: document.querySelector("#missed-repair-dialog"),
+    missedRepairReview: document.querySelector("#missed-repair-review"),
     missedRepairForm: document.querySelector("#missed-repair-form"),
     closeMissedRepair: document.querySelector("#close-missed-repair"),
     dismissMissedRepair: document.querySelector("#dismiss-missed-repair"),
@@ -160,6 +156,10 @@
   let defaultPreparationMode = "conservative";
   let draftPreparationMode = "conservative";
   let draftRevision = 0;
+  let passageId = crypto.randomUUID();
+  let preparedId = crypto.randomUUID();
+  let confirmationId = null;
+  let preparedCorrectionBinding = null;
   let preparedCorrectionRevision = null;
   let preparedCorrectionStartingText = null;
   let confirmedPreparedRevision = null;
@@ -271,6 +271,16 @@
       && span.end >= span.start
       && span.end <= characters.length
       && typeof span.text === "string"
+      // API spans count code points; DOM/string offsets count UTF-16 units.
+      // Convert both boundaries and validate the UTF-16 slice independently.
+      && (() => {
+        const text = characters.join("");
+        const start = characters.slice(0, span.start).join("").length;
+        const end = characters.slice(0, span.end).join("").length;
+        return Array.from(text.slice(0, start)).length === span.start
+          && Array.from(text.slice(0, end)).length === span.end
+          && text.slice(start, end) === span.text;
+      })()
       && span.text === characters.slice(span.start, span.end).join("");
     };
     let previousOriginalEnd = 0;
@@ -314,6 +324,7 @@
 
   function invalidateSmartRepairReview(recheck = "not-rechecked") {
     preparedGeneration += 1;
+    preparedId = crypto.randomUUID();
     elements.prepared.dataset.generation = String(preparedGeneration);
     smartRepairResultCurrent = false;
     findingsProcessingStatus = null;
@@ -705,6 +716,14 @@
   function missedRepairIsCurrent(binding) {
     return binding
       && binding.postRevision === draftRevision
+      && binding.metadata.passage_id === passageId
+      && binding.confirmedGeneration === preparedGeneration
+      && binding.metadata.confirmation_id === confirmationId
+      && (binding.savePayload || !binding.applicationInstanceId
+        || !personalCorrectionProfile.application_instance_id
+        || binding.applicationInstanceId === personalCorrectionProfile.application_instance_id)
+      && (binding.savePayload || binding.authorizationGeneration === undefined
+        || !(binding.authorizationGeneration < personalCorrectionProfile.authorization_generation))
       && confirmedPreparedRevision === draftRevision
       && binding.postEdit === elements.prepared.value
       && preparedCorrectionRevision === null;
@@ -715,8 +734,11 @@
     if (["loading", "reviewing", "saving", "stale"].includes(missedRepairBinding.state)) {
       missedRepairBinding.state = "stale";
       elements.missedRepairReviewState.dataset.state = "stale";
-      elements.missedRepairReviewState.textContent = reason;
+      elements.missedRepairReviewState.textContent = missedRepairBinding.savePayload
+        ? `${reason} Approval ${missedRepairBinding.approvalId} may already be saved; reconcile before saving again.`
+        : reason;
       elements.missedRepairApproval.disabled = true;
+      elements.missedRepairApproval.textContent = "Save selected";
     } else {
       missedRepairBinding = null;
     }
@@ -740,16 +762,22 @@
       const fieldOverLimit = included && length > 500;
       overLimit ||= fieldOverLimit;
       field.classList.toggle("is-over-limit", fieldOverLimit);
-      count.textContent = included ? `${length} / 500 code points` : "";
+      count.textContent = included ? `${length} / 500 characters` : "";
       count.classList.toggle("is-over-limit", fieldOverLimit);
     });
     if (missedRepairBinding?.state === "reviewing") {
       elements.missedRepairReviewState.dataset.state = overLimit ? "error" : "ready";
       elements.missedRepairReviewState.textContent = overLimit
-        ? "Shorten or remove each sentence over 500 code points before saving."
-        : "Prepared is already confirmed. Select replacements to remember. Additions and removals cannot be saved in v1; they remain in Prepared.";
+        ? "Shorten or remove each sentence over 500 characters before saving."
+        : "Source: starting Prepared → user-confirmed Prepared. Select 1–20 independent replacements. Additions and removals are unsaveable until anchored review is available; they remain in Prepared.";
     }
     updateMissedRepairApprovalState();
+  }
+
+  function unselectMissedRepairCandidates() {
+    if (missedRepairBinding?.savePayload) return;
+    elements.missedRepairCandidateList.querySelectorAll('input[type="checkbox"]')
+      .forEach((field) => { field.checked = false; });
   }
 
   function selectedMissedRepairMappings() {
@@ -757,14 +785,17 @@
       .filter((item) => item.children[0].checked)
       .map((item) => ({
         operation: "replacement",
-        observed_text: item.children[1].children[1].value,
-        intended_text: item.children[3].children[1].value,
+        reusable_before_text: item.children[1].children[1].value,
+        reusable_intended_text: item.children[3].children[1].value,
+        before_change_span: {start: 0, end: Array.from(item.children[1].children[1].value).length},
+        after_change_span: {start: 0, end: Array.from(item.children[3].children[1].value).length},
       }));
   }
 
   function validPersonalCorrectionText(value, maximum) {
     const length = Array.from(value).length;
-    return Boolean(value.trim()) && length <= maximum && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
+    return Boolean(value.trim()) && length <= maximum
+      && !/[\p{Cc}\p{Cs}]/u.test(value);
   }
 
   function updateMissedRepairApprovalState() {
@@ -775,11 +806,12 @@
     ].every(([toggle, field]) => (
       toggle.dataset.included !== "true" || validPersonalCorrectionText(field.value, 500)
     ));
-    const contextValid = !elements.missedRepairContext.value
+    const contextValid = !elements.missedRepairContext.value.trim()
       || validPersonalCorrectionText(elements.missedRepairContext.value, 500);
-    const mappingValid = mappings.length > 0 && mappings.every((mapping) => (
-      validPersonalCorrectionText(mapping.observed_text, 200)
-      && validPersonalCorrectionText(mapping.intended_text, 200)
+    const mappingValid = mappings.length > 0 && mappings.length <= 20 && mappings.every((mapping) => (
+      validPersonalCorrectionText(mapping.reusable_before_text, 200)
+      && validPersonalCorrectionText(mapping.reusable_intended_text, 200)
+      && mapping.reusable_before_text !== mapping.reusable_intended_text
     ));
     const ready = missedRepairBinding?.state === "reviewing"
       && missedRepairIsCurrent(missedRepairBinding)
@@ -787,12 +819,24 @@
     elements.missedRepairApproval.disabled = !ready;
     if (missedRepairBinding?.state === "reviewing" && !missedRepairBinding.saveFailed) {
       elements.missedRepairApproval.textContent = "Save selected";
+      if (mappings.some((mapping) => (
+        mapping.reusable_before_text === mapping.reusable_intended_text
+      ))) {
+        elements.missedRepairReviewState.dataset.state = "error";
+        elements.missedRepairReviewState.textContent = "Each selected replacement needs different before and intended phrases. Edit it or uncheck it.";
+      }
     }
   }
 
   function renderMissedRepairCandidates(candidates) {
     elements.missedRepairCandidateList.textContent = "";
+    const unique = new Map();
     candidates.forEach((candidate) => {
+      const key = JSON.stringify([candidate.original_span.text, candidate.prepared_span.text]);
+      if (unique.has(key)) unique.get(key).occurrences += 1;
+      else unique.set(key, {...candidate, occurrences: 1});
+    });
+    unique.forEach((candidate) => {
       const item = document.createElement("li");
       const selected = document.createElement("input");
       const observedField = document.createElement("label");
@@ -807,9 +851,11 @@
       selected.checked = false;
       selected.setAttribute("aria-label", `Select ${candidate.operation} ${candidate.queue_position}`);
       observedField.className = "missed-repair-mapping-field";
-      observedLabel.textContent = "Observed";
+      observedLabel.textContent = `Replacement ${candidate.queue_position} · Reusable before phrase`;
+      if (candidate.occurrences > 1) {
+        observedLabel.textContent += ` · ${candidate.occurrences} identical occurrences, one mapping`;
+      }
       observed.type = "text";
-      observed.maxLength = 200;
       observed.value = candidate.original_span.text;
       observed.placeholder = "No observed text";
       observed.setAttribute("aria-label", `Observed text for ${candidate.operation} ${candidate.queue_position}`);
@@ -817,9 +863,8 @@
       arrow.className = "missed-repair-mapping-arrow";
       arrow.setAttribute("aria-hidden", "true");
       intendedField.className = "missed-repair-mapping-field";
-      intendedLabel.textContent = "Intended";
+      intendedLabel.textContent = "Reusable intended phrase";
       intended.type = "text";
-      intended.maxLength = 200;
       intended.value = candidate.prepared_span.text;
       intended.placeholder = "No intended text";
       intended.setAttribute("aria-label", `Intended text for ${candidate.operation} ${candidate.queue_position}`);
@@ -827,9 +872,11 @@
       intendedField.append(intendedLabel, intended);
       item.dataset.operation = candidate.operation;
       item.append(selected, observedField, arrow, intendedField);
-      selected.addEventListener("change", updateMissedRepairApprovalState);
-      observed.addEventListener("input", updateMissedRepairApprovalState);
-      intended.addEventListener("input", updateMissedRepairApprovalState);
+      selected.addEventListener("change", updateSentenceLimitState);
+      [observed, intended].forEach((field) => field.addEventListener("input", () => {
+        selected.checked = false;
+        updateSentenceLimitState();
+      }));
       elements.missedRepairCandidateList.append(item);
     });
   }
@@ -849,17 +896,19 @@
     elements.dismissMissedRepair.textContent = "Not now";
     elements.missedRepairReviewState.dataset.state = "loading";
     elements.missedRepairReviewState.textContent = "Deriving correction candidates…";
-    elements.missedRepairDialog.showModal();
+    elements.missedRepairReview.hidden = false;
+    elements.closeMissedRepair.focus();
     try {
+      if ([binding.preEdit, binding.postEdit].some((text) => Array.from(text).length > 100000)) {
+        throw new Error("Source revision exceeds the transient review bound");
+      }
       const response = await fetch("/api/personal-corrections/candidates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           before_text: binding.preEdit,
           after_text: binding.postEdit,
-          source_mode: "user_confirmed",
-          prompt_version_id: null,
-          correction_contract_version: "personal-correction-v1",
+          ...binding.metadata,
         }),
       });
       if (!response.ok) throw await safeHttpError(response, "Correction candidate review");
@@ -874,11 +923,26 @@
       }
       if (
         !result || !validateSmartRepairs(result.candidates, binding.preEdit, binding.postEdit)
+        || Object.entries(binding.metadata).some(([key, value]) => result[key] !== value)
+        || typeof result.application_instance_id !== "string"
+        || !Number.isSafeInteger(result.expected_authorization_generation)
+        || result.expected_authorization_generation < 0
         || typeof result.observed_sentence !== "string"
         || typeof result.intended_sentence !== "string"
         || !["string", "object"].includes(typeof result.applicability_context)
       ) throw malformedResponseError("Correction candidate review", response.status);
+      if (personalCorrectionProfile.application_instance_id
+        && result.application_instance_id !== personalCorrectionProfile.application_instance_id) {
+        markMissedRepairStale("The application restarted. Reload before opening a new review.");
+        return;
+      }
       binding.state = "reviewing";
+      binding.applicationInstanceId = result.application_instance_id;
+      binding.authorizationGeneration = result.expected_authorization_generation;
+      if (!missedRepairIsCurrent(binding)) {
+        markMissedRepairStale("Personal Corrections changed. Open a new review before saving.");
+        return;
+      }
       binding.approvalId = crypto.randomUUID();
       binding.saveFailed = false;
       renderMissedRepairCandidates(result.candidates.filter((candidate) => (
@@ -917,17 +981,19 @@
 
   function dismissMissedRepairReview() {
     missedRepairBinding = null;
-    elements.missedRepairDialog.close();
+    elements.missedRepairReview.hidden = true;
   }
 
   function toggleMissedRepairSentence(toggle) {
     if (!["reviewing"].includes(missedRepairBinding?.state)) return;
+    unselectMissedRepairCandidates();
     toggle.dataset.included = String(toggle.dataset.included !== "true");
     updateSentenceLimitState();
   }
 
   async function saveMissedRepairReview() {
     const binding = missedRepairBinding;
+    const retrying = Boolean(binding?.savePayload);
     const mappings = selectedMissedRepairMappings();
     if (
       !binding || binding.state !== "reviewing" || !mappings.length
@@ -946,9 +1012,9 @@
     // A retry must resubmit the exact approval, even if the first response was lost.
     binding.savePayload ||= JSON.stringify({
       approval_id: binding.approvalId,
-      source_mode: "user_confirmed",
-      prompt_version_id: null,
-      correction_contract_version: "personal-correction-v1",
+      ...binding.metadata,
+      application_instance_id: binding.applicationInstanceId,
+      expected_authorization_generation: binding.authorizationGeneration,
       observed_sentence: elements.retainObservedSentence.dataset.included === "true"
         ? elements.observedSentence.value : null,
       intended_sentence: elements.retainIntendedSentence.dataset.included === "true"
@@ -974,15 +1040,17 @@
         markMissedRepairStale("This review is stale because the draft changed.");
         return;
       }
-      if (!Array.isArray(result?.mappings) || !result.mappings.length) {
+      if (result?.approval?.approval_id !== binding.approvalId
+        || result.approval.review_id !== binding.metadata.review_id
+        || !Array.isArray(result.approval.mappings) || !result.approval.mappings.length) {
         throw malformedResponseError("Personal Correction approval", response.status);
       }
       binding.state = "saved";
       elements.missedRepairReviewState.dataset.state = "saved";
       elements.missedRepairReviewState.textContent = "Selected Personal Corrections saved. Prepared is unchanged.";
-      elements.missedRepairSavedMappings.replaceChildren(...result.mappings.map((mapping) => {
+      elements.missedRepairSavedMappings.replaceChildren(...result.approval.mappings.map((mapping) => {
         const item = document.createElement("li");
-        item.textContent = `${mapping.observed_text} → ${mapping.intended_text}`;
+        item.textContent = `${mapping.reusable_before_text} → ${mapping.reusable_intended_text}`;
         return item;
       }));
       const savedContext = JSON.parse(binding.savePayload).applicability_context;
@@ -1000,12 +1068,37 @@
         markMissedRepairStale("This review is stale because the prompt version changed.");
         return;
       }
+      if (!retrying && error?.httpStatus === 422 && [
+        "invalid_personal_correction_request", "invalid_personal_correction",
+      ].includes(error.code)) {
+        // Validation rejected this first attempt without writing. Changed wording
+        // must get a new approval UUID; uncertain attempts must stay frozen.
+        binding.savePayload = null;
+        if (!missedRepairIsCurrent(binding)) {
+          markMissedRepairStale("Personal Corrections changed. Open a new review before saving.");
+          return;
+        }
+        binding.approvalId = crypto.randomUUID();
+        binding.state = "reviewing";
+        elements.missedRepairForm.querySelectorAll("input, textarea").forEach((field) => {
+          field.disabled = false;
+        });
+        elements.retainObservedSentence.disabled = false;
+        elements.retainIntendedSentence.disabled = false;
+        unselectMissedRepairCandidates();
+        updateSentenceLimitState();
+        elements.missedRepairReviewState.dataset.state = "error";
+        elements.missedRepairReviewState.textContent = "Nothing was saved. Review the before and intended phrases: each pair must contain one replacement, and selected pairs must be distinct. Check sentence and context limits, then select again.";
+        elements.missedRepairReviewState.scrollIntoView({ block: "nearest" });
+        return;
+      }
       binding.state = "reviewing";
       binding.saveFailed = true;
       elements.missedRepairReviewState.dataset.state = "error";
-      elements.missedRepairReviewState.textContent = "Save could not be confirmed. Prepared is intact. Retry the same selected batch, or dismiss; no partial batch is saved.";
+      elements.missedRepairReviewState.textContent = `Save outcome is unknown. Prepared is intact. Retry the identical frozen batch while current, or reconcile approval ${binding.approvalId}; dismissal cannot undo a commit.`;
       elements.missedRepairApproval.textContent = "Retry Save selected";
       updateMissedRepairApprovalState();
+      elements.missedRepairReviewState.scrollIntoView({ block: "nearest" });
     }
   }
 
@@ -1149,14 +1242,17 @@
   function cancelPreparedCorrection() {
     preparedCorrectionRevision = null;
     preparedCorrectionStartingText = null;
-    elements.preparedCorrectionDialog.close();
+    elements.preparedCorrectionForm.hidden = true;
+    elements.preparedDisplay.hidden = false;
+    elements.correctPrepared.setAttribute("aria-expanded", "false");
     elements.intendedPrepared.value = "";
     elements.retryCleanupState.textContent = "";
     renderCountsAndSelection();
   }
 
   function openPreparedCorrection() {
-    if (!preparedIsCurrent()) return;
+    if (!preparedIsCurrent() || preparedCorrectionRevision !== null) return;
+    dismissMissedRepairReview();
     const startingText = elements.prepared.value;
     window.clearTimeout(cleanupTimer);
     cleanupTimer = null;
@@ -1164,11 +1260,14 @@
     markMissedRepairStale("This review was superseded by a new correction.");
     preparedCorrectionRevision = draftRevision;
     preparedCorrectionStartingText = startingText;
+    preparedCorrectionBinding = {prepared_id: preparedId, prepared_generation: preparedGeneration};
     elements.reviewPersonalCorrections.checked = false;
     elements.intendedPrepared.value = startingText;
     if (["waiting", "cleaning"].includes(status)) setStatus("stale");
     renderPreparedCorrection();
-    elements.preparedCorrectionDialog.showModal();
+    elements.preparedDisplay.hidden = true;
+    elements.preparedCorrectionForm.hidden = false;
+    elements.correctPrepared.setAttribute("aria-expanded", "true");
     elements.intendedPrepared.focus();
     schedulePublication();
   }
@@ -1981,9 +2080,11 @@
   elements.correctPrepared.addEventListener("click", openPreparedCorrection);
   elements.intendedPrepared.addEventListener("input", renderPreparedCorrection);
   elements.cancelPreparedCorrection.addEventListener("click", cancelPreparedCorrection);
-  elements.preparedCorrectionDialog.addEventListener("cancel", (event) => {
+  elements.preparedCorrectionForm.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
     event.preventDefault();
     cancelPreparedCorrection();
+    elements.correctPrepared.focus();
   });
   elements.preparedCorrectionForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1992,11 +2093,13 @@
       || !elements.intendedPrepared.value.trim()) return;
     const reviewRequested = elements.reviewPersonalCorrections.checked;
     const startingText = preparedCorrectionStartingText;
+    const startingBinding = preparedCorrectionBinding;
     elements.prepared.value = elements.intendedPrepared.value;
     confirmedPreparedRevision = draftRevision;
     originalOutgoingOverride = false;
     markMissedRepairStale("Prepared was replaced with user-confirmed wording.");
     invalidateSmartRepairReview();
+    confirmationId = crypto.randomUUID();
     setCleanupError(null);
     clearCleanupAttempts();
     setStatus("prepared");
@@ -2007,6 +2110,18 @@
         preEdit: startingText,
         postEdit: elements.prepared.value,
         postRevision: draftRevision,
+        confirmedGeneration: preparedGeneration,
+        metadata: {
+          correction_contract_version: "personal-correction-v2",
+          source_kind: "manual_prepared",
+          source_mode: "user_confirmed",
+          prompt_version_id: null,
+          review_id: crypto.randomUUID(),
+          passage_id: passageId,
+          draft_revision: draftRevision,
+          ...startingBinding,
+          confirmation_id: confirmationId,
+        },
       };
       openMissedRepairReview();
     }
@@ -2025,15 +2140,18 @@
   elements.missedRepairApproval.addEventListener("click", saveMissedRepairReview);
   elements.closeMissedRepair.addEventListener("click", dismissMissedRepairReview);
   elements.dismissMissedRepair.addEventListener("click", dismissMissedRepairReview);
-  elements.missedRepairDialog.addEventListener("cancel", (event) => {
+  elements.missedRepairForm.addEventListener("submit", (event) => event.preventDefault());
+  elements.missedRepairReview.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
     event.preventDefault();
     dismissMissedRepairReview();
-  });
-  elements.missedRepairDialog.addEventListener("click", (event) => {
-    if (event.target === elements.missedRepairDialog) dismissMissedRepairReview();
+    elements.correctPrepared.focus();
   });
   [elements.observedSentence, elements.intendedSentence].forEach(
-    (field) => field.addEventListener("input", updateSentenceLimitState),
+    (field) => field.addEventListener("input", () => {
+      unselectMissedRepairCandidates();
+      updateSentenceLimitState();
+    }),
   );
   elements.retainObservedSentence.addEventListener(
     "click", () => toggleMissedRepairSentence(elements.retainObservedSentence),
@@ -2041,8 +2159,12 @@
   elements.retainIntendedSentence.addEventListener(
     "click", () => toggleMissedRepairSentence(elements.retainIntendedSentence),
   );
-  elements.missedRepairContext.addEventListener("input", updateMissedRepairApprovalState);
+  elements.missedRepairContext.addEventListener("input", () => {
+    unselectMissedRepairCandidates();
+    updateMissedRepairApprovalState();
+  });
   elements.clear.addEventListener("click", () => {
+    passageId = crypto.randomUUID();
     window.clearTimeout(cleanupTimer);
     window.clearTimeout(publicationTimer);
     abortActiveRequest();
@@ -2161,32 +2283,31 @@
     });
   }
 
-  function personalCorrectionAliases(value) {
-    return value.split(/\r?\n/).map((alias) => alias.trim()).filter(Boolean);
-  }
-
-  function personalCorrectionField(labelText, value, maximum, multiline = false) {
+  function personalCorrectionField(labelText, value, multiline = false) {
     const label = document.createElement("label");
     const field = document.createElement(multiline ? "textarea" : "input");
     label.append(document.createTextNode(labelText));
     field.value = value || "";
-    field.maxLength = maximum;
-    field.required = labelText !== "Applicability context";
+    field.readOnly = true;
     label.append(field);
     return { label, field };
   }
 
   function renderPersonalCorrections() {
     const { enabled, entries } = personalCorrectionProfile;
+    if (missedRepairBinding?.state === "reviewing" && !missedRepairBinding.savePayload
+      && !missedRepairIsCurrent(missedRepairBinding)) {
+      markMissedRepairStale("Personal Corrections changed. Open a new review before saving.");
+    }
     elements.personalCorrectionsToggle.textContent = enabled
       ? "Disable Personal corrections"
       : "Enable Personal corrections";
-    elements.personalCorrectionForm.hidden = !enabled;
+    elements.personalCorrectionsToggle.disabled = entries.length === 0;
     elements.personalCorrectionsState.textContent = enabled
       ? "Enabled for this local profile."
       : entries.length
         ? "Disabled globally. Saved corrections are retained."
-        : "Disabled. Nothing is saved until you explicitly enable it.";
+        : "No saved corrections. First reviewed Save creates the profile. Contextual reuse is not active.";
     elements.personalCorrectionsEmpty.hidden = entries.length > 0;
     elements.personalCorrectionList.textContent = "";
     entries.forEach((entry) => {
@@ -2196,24 +2317,23 @@
       const enabledLabel = document.createElement("label");
       const enabledInput = document.createElement("input");
       const fields = document.createElement("div");
-      const term = personalCorrectionField("Intended term", entry.intended_term, 200);
+      const term = personalCorrectionField("Reusable intended phrase", entry.intended_term);
       const aliases = personalCorrectionField(
-        "Misheard aliases",
+        "Reusable before phrases",
         entry.aliases.map((alias) => alias.observed_alias).join("\n"),
-        1000,
         true,
       );
       const context = personalCorrectionField(
-        "Applicability context", entry.applicability_context || "", 500, true,
+        "Applicability context", entry.applicability_context || "", true,
       );
       const footer = document.createElement("footer");
-      const save = document.createElement("button");
       const state = document.createElement("span");
       form.className = `personal-correction-card${entry.enabled ? "" : " is-disabled"}`;
       title.textContent = entry.intended_term;
       enabledLabel.className = "personal-correction-enabled";
       enabledInput.type = "checkbox";
       enabledInput.checked = entry.enabled;
+      enabledInput.disabled = true;
       enabledLabel.append(enabledInput, document.createTextNode("Enabled"));
       header.append(title, enabledLabel);
       fields.className = "personal-correction-fields";
@@ -2224,45 +2344,10 @@
         warning.textContent = "This alias also appears under another intended term.";
         aliases.label.append(warning);
       });
-      save.type = "submit";
-      save.className = "button";
-      save.textContent = "Save changes";
-      state.textContent = `Revision ${entry.revision}`;
+      state.textContent = `Revision ${entry.revision} · Read only; reviewed management is not yet available.`;
       state.setAttribute("role", "status");
-      footer.append(save, state);
+      footer.append(state);
       form.append(header, fields, footer);
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const aliasValues = personalCorrectionAliases(aliases.field.value);
-        if (!term.field.value.trim() || aliasValues.length === 0) {
-          state.textContent = "An intended term and at least one alias are required.";
-          return;
-        }
-        save.disabled = true;
-        state.textContent = "Saving…";
-        try {
-          const response = await fetch(`/api/personal-corrections/entries/${entry.id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              expected_revision: entry.revision,
-              intended_term: term.field.value,
-              aliases: aliasValues,
-              applicability_context: context.field.value || null,
-              enabled: enabledInput.checked,
-            }),
-          });
-          if (!response.ok) throw await safeHttpError(response, "Personal correction save");
-          await loadPersonalCorrections();
-        } catch (error) {
-          state.textContent = error.code === "stale_personal_correction_revision"
-            ? "Changed elsewhere. Reloading…"
-            : "Save failed. Review the fields and retry.";
-          if (error.code === "stale_personal_correction_revision") await loadPersonalCorrections();
-        } finally {
-          save.disabled = false;
-        }
-      });
       elements.personalCorrectionList.append(form);
     });
   }
@@ -2427,41 +2512,21 @@
       const response = await fetch("/api/personal-corrections/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: !personalCorrectionProfile.enabled }),
+        body: JSON.stringify({
+          enabled: !personalCorrectionProfile.enabled,
+          expected_authorization_generation: personalCorrectionProfile.authorization_generation,
+        }),
       });
       if (!response.ok) throw await safeHttpError(response, "Personal corrections profile");
-      personalCorrectionProfile = await readJson(response, "Personal corrections profile");
+      personalCorrectionProfile = {
+        ...personalCorrectionProfile,
+        ...await readJson(response, "Personal corrections profile"),
+      };
       renderPersonalCorrections();
     } catch (_error) {
       elements.personalCorrectionsState.textContent = "Profile change failed. Retry when ready.";
     } finally {
       elements.personalCorrectionsToggle.disabled = false;
-    }
-  });
-  elements.personalCorrectionForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const aliasValues = personalCorrectionAliases(elements.personalCorrectionAliases.value);
-    if (!elements.personalCorrectionTerm.value.trim() || aliasValues.length === 0) return;
-    const submit = elements.personalCorrectionForm.querySelector('button[type="submit"]');
-    submit.disabled = true;
-    elements.personalCorrectionsState.textContent = "Adding correction…";
-    try {
-      const response = await fetch("/api/personal-corrections/entries", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          intended_term: elements.personalCorrectionTerm.value,
-          aliases: aliasValues,
-          applicability_context: elements.personalCorrectionContext.value || null,
-        }),
-      });
-      if (!response.ok) throw await safeHttpError(response, "Personal correction create");
-      elements.personalCorrectionForm.reset();
-      await loadPersonalCorrections();
-    } catch (_error) {
-      elements.personalCorrectionsState.textContent = "Correction was not added. Review the fields and retry.";
-    } finally {
-      submit.disabled = false;
     }
   });
   elements.newTarget.addEventListener("click", () => {

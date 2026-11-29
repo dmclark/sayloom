@@ -2,6 +2,7 @@ import json
 import sqlite3
 import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,10 +15,56 @@ def candidate_request(before: str, after: str, prompt_version_id: int) -> dict[s
     return {
         "before_text": before,
         "after_text": after,
-        "source_mode": "conservative",
-        "prompt_version_id": prompt_version_id,
-        "correction_contract_version": "personal-correction-v1",
+        "source_mode": "user_confirmed",
+        "prompt_version_id": None,
+        "correction_contract_version": "personal-correction-v2",
+        "source_kind": "manual_prepared",
+        "review_id": str(uuid4()),
+        "passage_id": str(uuid4()),
+        "draft_revision": 3,
+        "prepared_id": str(uuid4()),
+        "prepared_generation": 2,
+        "confirmation_id": str(uuid4()),
     }
+
+
+def test_manual_candidates_require_schema_not_prompt_and_bound_code_points(
+    initialized_settings, monkeypatch,
+):
+    from local_text.prompt_store import SeedStateError
+
+    def unavailable(*_args):
+        raise SeedStateError("No active prompt")
+
+    monkeypatch.setattr("local_text.app.PromptStore.active", unavailable)
+    client = TestClient(create_app(initialized_settings))
+    request = candidate_request("𐐀" * 100_000, "𐐀" * 100_000, 1)
+    response = client.post("/api/personal-corrections/candidates", json=request)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    result = response.json()
+    assert result["candidates"] == []
+    for field in ("review_id", "passage_id", "draft_revision", "prepared_id",
+                  "prepared_generation", "confirmation_id", "source_kind"):
+        assert result[field] == request[field]
+    assert "before_text" not in result and "after_text" not in result
+    assert "selection_start" not in result and "selection_end" not in result
+    assert result["expected_authorization_generation"] == 0
+    for field, value in [
+        ("before_text", "𐐀" * 100_001), ("after_text", "bad\ud800"),
+        ("draft_revision", 2**63), ("prepared_generation", 2**63),
+    ]:
+        rejected = client.post(
+            "/api/personal-corrections/candidates",
+            content=json.dumps({**request, field: value}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert rejected.status_code == 422
+        assert "𐐀" not in rejected.text and "bad" not in rejected.text
+    with sqlite3.connect(initialized_settings.database_path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM personal_correction_profiles"
+        ).fetchone() == (0,)
 
 
 @pytest.mark.parametrize(
@@ -131,7 +178,7 @@ def test_candidate_whole_sentence_changes_do_not_prefill_neighbor(
     }
 
 
-def test_candidate_rejects_result_when_active_prompt_changed(
+def test_manual_candidate_does_not_depend_on_active_prompt(
     initialized_settings: Settings,
 ) -> None:
     client = TestClient(create_app(initialized_settings))
@@ -151,8 +198,8 @@ def test_candidate_rejects_result_when_active_prompt_changed(
     )
 
     assert changed_prompt["id"] != original_prompt_id
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "stale_personal_correction_result"
+    assert response.status_code == 200
+    assert response.json()["source_kind"] == "manual_prepared"
 
 
 def test_candidate_failure_is_private_and_candidate_review_writes_nothing(
@@ -170,12 +217,14 @@ def test_candidate_failure_is_private_and_candidate_review_writes_nothing(
             )
         }
 
+    invalid = candidate_request("Private teh text", "Private the text", 999_999)
+    invalid["draft_revision"] = 2**63
     failed = client.post(
         "/api/personal-corrections/candidates",
-        json=candidate_request("Private teh text", "Private the text", 999_999),
+        json=invalid,
     )
 
-    assert failed.status_code == 409
+    assert failed.status_code == 422
     assert "Private" not in failed.text
     with sqlite3.connect(database_path) as connection:
         after = {
@@ -196,8 +245,9 @@ def test_browser_capture_contract_covers_binding_limits_staleness_and_no_save(
     assert 'id="prepared-text"' in page and "readonly" in page
     assert 'id="open-missed-repair"' not in page
     assert 'id="review-personal-corrections"' in page
-    assert 'id="missed-repair-dialog"' in page
-    review = page.split('id="missed-repair-dialog"', maxsplit=1)[1]
+    assert '<section id="missed-repair-review"' in page
+    assert 'id="missed-repair-dialog"' not in page
+    review = page.split('id="missed-repair-review"', maxsplit=1)[1]
     assert review.index("Starting sentence") < review.index("Candidate mappings")
     assert review.index("Intended sentence") < review.index("Candidate mappings")
     assert review.index("Candidate mappings") < review.index("Applicability context")
@@ -262,6 +312,7 @@ class Element {
   showModal() { this.open = true; }
   close() { this.open = false; }
   querySelector() { return new Element(); }
+  querySelectorAll() { return []; }
   reportValidity() { return true; }
   reset() {}
 }
@@ -309,6 +360,9 @@ const fetch = async (url, options = {}) => {
     const beforeAddition = body.before_text.indexOf(". After");
     const afterAddition = body.after_text.indexOf("now");
     return response({
+      ...body,
+      application_instance_id: "00000000-0000-4000-8000-000000000002",
+      expected_authorization_generation: 0,
       candidates: [
         { operation: "replacement",
           original_span: { start: beforeReplacement, end: beforeReplacement + 5, text: "umber" },
@@ -361,7 +415,7 @@ async function confirmReview(text) {
   elements["#intended-prepared"].value = "Unconfirmed editor wording";
   await elements["#retry-cleanup"].dispatch("click"); await settle();
   assert.equal(cleanupCount(), 1, "Retry must not discard an open manual correction");
-  assert.equal(elements["#prepared-correction-dialog"].open, true);
+  assert.equal(elements["#prepared-correction-form"].hidden, false);
   assert.equal(elements["#intended-prepared"].value, "Unconfirmed editor wording");
   assert.match(elements["#prepared-correction-state"].textContent, /Retry blocked/);
   await elements["#cancel-prepared-correction"].dispatch("click");
@@ -427,6 +481,14 @@ async function confirmReview(text) {
         ["node", "-e", harness, script], check=True, capture_output=True, text=True
     )
     observed = json.loads(result.stdout)
+    binding = observed["candidateRequest"]
+    assert binding["source_kind"] == "manual_prepared"
+    assert binding["correction_contract_version"] == "personal-correction-v2"
+    for key in ("passage_id", "review_id", "prepared_id", "confirmation_id"):
+        assert binding.pop(key) == "00000000-0000-4000-8000-000000000001"
+    assert binding.pop("draft_revision") >= 1
+    assert binding.pop("prepared_generation") >= 1
+    binding.pop("source_kind")
 
     assert observed == {
         "candidateRequest": {
@@ -434,7 +496,7 @@ async function confirmReview(text) {
             "after_text": "Before. Carry amber parcel now. After.",
             "source_mode": "user_confirmed",
             "prompt_version_id": None,
-            "correction_contract_version": "personal-correction-v1",
+            "correction_contract_version": "personal-correction-v2",
         },
         "overLimit": "error",
         "afterRemoval": "ready",
