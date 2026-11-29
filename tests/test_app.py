@@ -1880,7 +1880,8 @@ const window = {
   requestAnimationFrame(callback) { callback(); },
   addEventListener() {},
 };
-const context = { document, window, fetch, AbortController, Promise, console };
+const context = { document, window, fetch, AbortController, Promise, console,
+  crypto: require("node:crypto").webcrypto };
 
 async function settle() {
   await new Promise((resolve) => setImmediate(resolve));
@@ -2022,6 +2023,7 @@ const window = {
 };
 const context = {
   document, window, fetch, AbortController, Promise, console,
+  crypto: require("node:crypto").webcrypto,
   navigator: { clipboard: {} },
 };
 const settle = async () => {
@@ -2085,7 +2087,7 @@ const settle = async () => {
   const prepared = elements["#prepared-text"];
   const intended = elements["#intended-prepared"];
   const form = elements["#prepared-correction-form"];
-  const dialog = elements["#prepared-correction-dialog"];
+  const editor = form;
   const open = () => elements["#correct-prepared"].dispatch("click");
   const cancel = () => elements["#cancel-prepared-correction"].dispatch("click");
   const confirm = async (text) => {
@@ -2109,13 +2111,13 @@ const settle = async () => {
   // Off without Prepared hides entry; changing settings during editing remains protected.
   await mode("off");
   assert.equal(elements["#correct-prepared"].hidden, true);
-  await open(); assert.equal(dialog.open, false);
+  await open(); assert.equal(editor.hidden, true);
   await mode("conservative"); await open();
   assert.equal(intended.value, prepared.value);
   await mode("off");
   await confirm(" \t\n ");
   assert.equal(elements["#confirm-prepared"].disabled, true);
-  assert.equal(dialog.open, true);
+  assert.equal(editor.hidden, false);
   assert.match(elements["#prepared-correction-state"].textContent, /required/);
   const exact = "  Keep THIS punctuation?!\nSecond line.  ";
   const beforeConfirm = cleanupCount();
@@ -2153,7 +2155,7 @@ const settle = async () => {
   assert.equal(requests.filter((item) => item.url === "/api/cleanup").at(-1).body.original_text,
     "Replacement draft edited");
   assert.equal(elements["#correct-prepared"].hidden, true);
-  await open(); assert.equal(dialog.open, false);
+  await open(); assert.equal(editor.hidden, true);
   original.value = "Newer revision"; await original.dispatch("input");
   releaseCleanup(response({ prepared_text: "Late generated result", status: "prepared",
     lexical_repairs: [] }));
@@ -2183,7 +2185,7 @@ const settle = async () => {
   holdCleanup = true;
   await original.dispatch("input");
   const pendingCancel = prepare(); await settle();
-  await open(); assert.equal(dialog.open, false);
+  await open(); assert.equal(editor.hidden, true);
   releaseCleanup(response({ prepared_text: "Late after cancel", status: "prepared",
     lexical_repairs: [] }));
   await pendingCancel; await settle();
@@ -2198,7 +2200,7 @@ const settle = async () => {
   releaseCleanup(response({}, 503)); await failed; await settle();
   assert.equal(elements["#select-prepared"].disabled, true);
   assert.equal(elements["#correct-prepared"].hidden, true);
-  await open(); assert.equal(dialog.open, false);
+  await open(); assert.equal(editor.hidden, true);
   assert.match(elements["#outgoing-kind"].textContent, /Using Original/);
   original.value = "Next revision"; await original.dispatch("input");
   await elements["#select-prepared"].dispatch("click");
@@ -2403,7 +2405,7 @@ const settle = async () => {
   intended.value = "Keep this open correction.";
   const protectedCount = cleanupCount();
   await history("historyUndo");
-  assert.equal(dialog.open, true);
+  assert.equal(editor.hidden, false);
   assert.equal(intended.value, "Keep this open correction.");
   assert.equal(elements["#confirm-prepared"].disabled, true);
   assert.equal(cleanupCount(), protectedCount);
@@ -2571,6 +2573,7 @@ const window = {
 };
 const context = {
   document, window, fetch, AbortController, Promise, console,
+  crypto: require("node:crypto").webcrypto,
   navigator: { clipboard: {} },
 };
 const settle = async () => {
@@ -2834,7 +2837,8 @@ const window = {
   addEventListener() {},
 };
 const navigator = { clipboard: { async writeText(text) { copied.push(text); } } };
-const context = { document, window, navigator, fetch, AbortController, Promise, console };
+const context = { document, window, navigator, fetch, AbortController, Promise, console,
+  crypto: require("node:crypto").webcrypto };
 async function settle() { await new Promise((resolve) => setImmediate(resolve)); }
 (async () => {
   vm.runInNewContext(process.argv[1], context); await settle(); await settle();
@@ -3032,6 +3036,7 @@ async function run(originalValue) {
   };
   const context = {
     document, window, fetch, AbortController, Promise, console,
+    crypto: require("node:crypto").webcrypto,
   };
   vm.runInNewContext(process.argv[1], context);
   await new Promise((resolve) => setImmediate(resolve));

@@ -464,30 +464,20 @@ def test_local_api_manages_profile_entries_and_returns_stale_conflicts(
         "enabled": True, "expected_authorization_generation": 0,
     })
     assert enabled.json() == {"enabled": True, "entries": [], "authorization_generation": 1}
-    first = client.post(
-        "/api/personal-corrections/entries",
-        json={
-            "intended_term": "Project Atlas",
-            "aliases": ["At lass"],
-            "applicability_context": "Synthetic project name",
-        },
+    store = PersonalCorrectionStore(ApplicationDatabase(Path(initialized_settings.database_path)))
+    first = store.create_entry(
+        intended_term="Project Atlas", aliases=("At lass",),
+        applicability_context="Synthetic project name",
     )
-    assert first.status_code == 201
-    assert first.json()["enabled"] is True
-    second = client.post(
-        "/api/personal-corrections/entries",
-        json={
-            "intended_term": "Atlas Group",
-            "aliases": ["AT  LASS"],
-            "applicability_context": None,
-        },
+    assert first.enabled is True
+    store.create_entry(
+        intended_term="Atlas Group", aliases=("AT  LASS",), applicability_context=None,
     )
-    assert second.status_code == 201
 
     populated = client.get("/api/personal-corrections").json()
     assert populated["entries"][0]["aliases"][0]["ambiguous"] is True
     assert populated["entries"][1]["aliases"][0]["ambiguous"] is True
-    entry_id = first.json()["id"]
+    entry_id = first.id
     update = {
         "expected_revision": 1,
         "intended_term": "Project Atlas",
@@ -522,12 +512,16 @@ def test_personal_corrections_settings_surface_supports_empty_populated_and_narr
 
     assert 'aria-labelledby="personal-corrections-title"' in page
     assert 'id="personal-corrections-toggle"' in page
-    assert 'id="personal-correction-form"' in page
+    assert 'id="personal-correction-form"' not in page
     assert 'id="personal-correction-list"' in page
     assert "No corrections saved yet" in page
     assert 'fetch("/api/personal-corrections")' in script
     assert 'method: "POST"' in script
-    assert "expected_revision: entry.revision" in script
+    assert (
+        "expected_authorization_generation: personalCorrectionProfile.authorization_generation"
+        in script
+    )
+    assert "field.readOnly = true" in script
     assert "This alias also appears under another intended term." in script
     assert ".personal-correction-card" in stylesheet
     narrow = stylesheet.split("@media (max-width: 540px)", maxsplit=1)[1]

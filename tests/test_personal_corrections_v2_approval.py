@@ -549,22 +549,18 @@ def test_legacy_management_changes_invalidate_review_and_cannot_edit_v2(initiali
         "enabled": False,
     }
     assert client.put(f"/api/personal-corrections/entries/{entry_id}", json=edit).status_code == 409
-    legacy = client.post(
-        "/api/personal-corrections/entries",
-        json={
-            "intended_term": "Other term",
-            "aliases": ["other alias"],
-            "applicability_context": None,
-        },
+    legacy = PersonalCorrectionStore(
+        ApplicationDatabase(Path(initialized_settings.database_path))
+    ).create_entry(
+        intended_term="Other term", aliases=("other alias",), applicability_context=None,
     )
-    assert legacy.status_code == 201
     stale = approval(payload["application_instance_id"])
     assert client.post("/api/personal-corrections/episodes", json=stale).status_code == 409
     state = client.get("/api/personal-corrections").json()
     assert state["authorization_generation"] == 1
     assert (
         client.put(
-            f"/api/personal-corrections/entries/{legacy.json()['id']}",
+            f"/api/personal-corrections/entries/{legacy.id}",
             json=edit,
         ).status_code
         == 200
