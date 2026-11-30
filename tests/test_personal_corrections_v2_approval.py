@@ -824,3 +824,157 @@ def test_approval_read_failure_is_private_safe_and_keeps_outcome_unknown(
     assert response.headers["cache-control"] == "no-store"
     assert "outcome is unknown" in response.text
     assert "private database" not in response.text
+
+
+def original_candidates(**changes):
+    return {
+        "correction_contract_version": "personal-correction-v2",
+        "source_kind": "original_selection",
+        "source_mode": "user_confirmed",
+        "prompt_version_id": None,
+        "review_id": str(uuid4()),
+        "passage_id": str(uuid4()),
+        "draft_revision": 4,
+        "original_text": "🧭 umber. Send umber on fries day. ochre.",
+        "selection_start": 14,
+        "selection_end": 32,
+        "before_text": "umber on fries day",
+        "after_text": "amber on Friday",
+        **changes,
+    }
+
+
+def test_original_candidates_save_second_occurrence_without_prompt_or_provider(
+    initialized_settings, monkeypatch
+):
+    client, _ = client_and_payload(initialized_settings)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("manual review must not need a prompt or provider")
+
+    monkeypatch.setattr("local_text.app.PromptStore.active", forbidden)
+    monkeypatch.setattr("local_text.app.CleanupService.clean", forbidden)
+    request = original_candidates()
+    before = row_counts(Path(initialized_settings.database_path))
+    response = client.post("/api/personal-corrections/candidates", json=request)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    result = response.json()
+    for key in request.keys() - {"original_text", "before_text", "after_text"}:
+        assert result[key] == request[key]
+    assert "original_text" not in result
+    assert "before_text" not in result
+    assert "after_text" not in result
+    assert [
+        (c["operation"], c["original_span"], c["prepared_span"]) for c in result["candidates"]
+    ] == [
+        (
+            "replacement",
+            {"start": 0, "end": 5, "text": "umber"},
+            {"start": 0, "end": 5, "text": "amber"},
+        ),
+        (
+            "replacement",
+            {"start": 9, "end": 18, "text": "fries day"},
+            {"start": 9, "end": 15, "text": "Friday"},
+        ),
+    ]
+    assert row_counts(Path(initialized_settings.database_path)) == before
+    # Save only the second independent repair. No neighboring repair or document persists.
+    payload = approval(
+        result["application_instance_id"],
+        **{
+            key: value
+            for key, value in request.items()
+            if key not in {"original_text", "before_text", "after_text"}
+        },
+        mappings=[replacement("fries day", "Friday", source_start=23)],
+        observed_sentence=None,
+        intended_sentence=None,
+        applicability_context=None,
+    )
+    saved = client.post("/api/personal-corrections/episodes", json=payload)
+    assert saved.status_code == 201, saved.text
+    mapping = saved.json()["approval"]["mappings"][0]
+    assert mapping["source_start"] == 23
+    assert mapping["source_end"] == 32
+    assert mapping["reusable_before_text"] == "fries day"
+    assert mapping["reusable_intended_text"] == "Friday"
+    assert "umber" not in saved.text
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"selection_start": 15},  # UTF-16 offset confused with code points after 🧭.
+        {"selection_end": 33},
+        {"selection_start": 14, "selection_end": 14, "before_text": ""},
+        {"before_text": "umber"},
+        {"original_text": "private-source-" + "x" * 100_000},
+        {"after_text": "private-intended-" + "𐐀" * 100_000},
+        {"original_text": "private-source\x00"},
+        {"draft_revision": 2**63},
+        {"prepared_id": str(uuid4())},
+        {"before_text": "private-source\ud800"},
+    ],
+)
+def test_original_candidates_reject_invalid_sources_privately(initialized_settings, changes):
+    client, _ = client_and_payload(initialized_settings)
+    before = row_counts(Path(initialized_settings.database_path))
+    response = client.post(
+        "/api/personal-corrections/candidates",
+        content=json.dumps(original_candidates(**changes)),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert "private-source" not in response.text
+    assert "private-intended" not in response.text
+    assert "umber" not in response.text
+    assert row_counts(Path(initialized_settings.database_path)) == before
+
+
+def test_original_candidates_keep_all_rows_and_expose_equivalent_choices(initialized_settings):
+    client, _ = client_and_payload(initialized_settings)
+    response = client.post(
+        "/api/personal-corrections/candidates",
+        json=original_candidates(
+            original_text="🧭" * 99_995 + "umber",
+            before_text="umber",
+            after_text="amber",
+            selection_start=99_995,
+            selection_end=100_000,
+        ),
+    )
+    assert response.status_code == 200
+    assert response.json()["candidates"][0]["original_span"]["text"] == "umber"
+    before = " and ".join(f"umber{i}" for i in range(21))
+    after = " and ".join(f"amber{i}" for i in range(21))
+    response = client.post(
+        "/api/personal-corrections/candidates",
+        json=original_candidates(
+            original_text=before,
+            before_text=before,
+            after_text=after,
+            selection_start=0,
+            selection_end=len(before),
+        ),
+    )
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert len(candidates) == 21
+    assert candidates[-1]["original_span"]["text"] == "umber20"
+    response = client.post(
+        "/api/personal-corrections/candidates",
+        json=original_candidates(
+            original_text="umber and Umber",
+            before_text="umber and Umber",
+            after_text="amber and Amber",
+            selection_start=0,
+            selection_end=15,
+        ),
+    )
+    assert response.status_code == 200
+    first, second = response.json()["candidates"]
+    assert first["identity_key"] == second["identity_key"] == ["umber", "amber"]
+    assert first["original_span"]["text"] != second["original_span"]["text"]

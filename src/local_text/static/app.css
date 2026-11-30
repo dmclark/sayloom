@@ -584,7 +584,8 @@ body:has(.missed-repair-inline:not([hidden])) { height: auto; overflow: auto; }
 .missed-repair-saved-result h3,
 .missed-repair-saved-result p { margin: 0; }
 .missed-repair-saved-result p + p { margin-top: 7px; color: var(--muted); font-size: 0.74rem; }
-.missed-repair-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.missed-repair-actions,
+#original-review-alternatives { display: flex; flex-wrap: wrap; gap: 8px; }
 .target-settings { padding-inline: 0; }
 .target-settings > .settings-section-heading { padding-inline: 20px; }
 .target-grid {
