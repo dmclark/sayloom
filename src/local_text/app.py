@@ -49,6 +49,7 @@ from local_text.personal_corrections import (
     PersonalCorrectionRevisionConflictError,
     PersonalCorrectionStore,
     ReviewedApproval,
+    normalize_correction_text,
 )
 from local_text.prompt_store import PromptNotFoundError, PromptRecord, PromptStore, SeedStateError
 from local_text.state import OutgoingStateStore, OutgoingStateUpdate
@@ -326,35 +327,57 @@ class PersonalCorrectionCandidateRequest(PersonalCorrectionProvenance):
     correction_contract_version: str = Field(pattern=r"^personal-correction-v1$")
 
 
-class PreparedCorrectionCandidateRequest(BaseModel):
+class ManualCorrectionCandidateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     correction_contract_version: Literal["personal-correction-v2"]
-    source_kind: Literal["manual_prepared"]
     source_mode: Literal["user_confirmed"]
     prompt_version_id: None = None
     review_id: str
     passage_id: str
     draft_revision: int = Field(ge=0, le=2**63 - 1)
-    prepared_id: str
-    prepared_generation: int = Field(ge=0, le=2**63 - 1)
-    confirmation_id: str
     before_text: str = Field(max_length=100_000)
     after_text: str = Field(max_length=100_000)
 
-    @field_validator("review_id", "passage_id", "prepared_id", "confirmation_id")
+    @field_validator(
+        "review_id", "passage_id", "prepared_id", "confirmation_id", check_fields=False
+    )
     @classmethod
     def canonical_id(cls, value: str) -> str:
         if str(UUID(value)) != value:
             raise ValueError("binding identifiers must be canonical UUIDs")
         return value
 
-    @field_validator("before_text", "after_text")
+    @field_validator("before_text", "after_text", "original_text", check_fields=False)
     @classmethod
     def valid_revision(cls, value: str) -> str:
         if any(unicodedata.category(c) == "Cs" or c == "\x00" for c in value):
             raise ValueError("invalid source revision")
         return value
+
+
+class PreparedCorrectionCandidateRequest(ManualCorrectionCandidateRequest):
+    source_kind: Literal["manual_prepared"]
+    prepared_id: str
+    prepared_generation: int = Field(ge=0, le=2**63 - 1)
+    confirmation_id: str
+
+
+class OriginalCorrectionCandidateRequest(ManualCorrectionCandidateRequest):
+    source_kind: Literal["original_selection"]
+    original_text: str = Field(max_length=100_000)
+    selection_start: int = Field(ge=0, le=100_000)
+    selection_end: int = Field(ge=0, le=100_000)
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        if (
+            self.selection_end <= self.selection_start
+            or self.selection_end > len(self.original_text)
+            or self.original_text[self.selection_start : self.selection_end] != self.before_text
+        ):
+            raise ValueError("invalid Original selection")
+        return self
 
 
 class PersonalCorrectionReplacementRequest(BaseModel):
@@ -701,7 +724,11 @@ def create_app(
 
     @application.post("/api/personal-corrections/candidates")
     def personal_correction_candidates(
-        request: PreparedCorrectionCandidateRequest | PersonalCorrectionCandidateRequest,
+        request: (
+            PreparedCorrectionCandidateRequest
+            | OriginalCorrectionCandidateRequest
+            | PersonalCorrectionCandidateRequest
+        ),
         response: Response,
     ) -> dict[str, object]:
         if isinstance(request, PersonalCorrectionCandidateRequest):
@@ -712,13 +739,21 @@ def create_app(
             request.before_text, request.after_text
         )
         return {
-            **request.model_dump(mode="json", exclude={"before_text", "after_text"}),
+            **request.model_dump(
+                mode="json", exclude={"before_text", "after_text", "original_text"}
+            ),
             "application_instance_id": personal_corrections.application_instance_id,
             "expected_authorization_generation": (
                 personal_corrections.read().authorization_generation
             ),
             "candidates": [
-                repair.model_dump(mode="json")
+                {
+                    **repair.model_dump(mode="json"),
+                    "identity_key": [
+                        normalize_correction_text(repair.original_span.text),
+                        normalize_correction_text(repair.prepared_span.text),
+                    ],
+                }
                 for repair in lexical_repairs(request.before_text, request.after_text)
             ],
             "observed_sentence": observed_sentence,

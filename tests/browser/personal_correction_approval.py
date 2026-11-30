@@ -331,6 +331,7 @@ const fs = require('node:fs');
     const cleanupBeforeRestart=requests.filter(r=>r.path==='/api/cleanup').length;
     await page.click('#nav-settings'); await page.waitForLoadState('networkidle');
     await page.click('#nav-workspace');
+    await waitState('stale');
     assert.equal(await reviewState.getAttribute('data-state'),'stale');
     assert(await page.isDisabled('#missed-repair-approval'));
     await page.dispatchEvent('#missed-repair-approval','click');
@@ -396,9 +397,10 @@ const fs = require('node:fs');
     await page.keyboard.press('Escape');
     assert.equal(await value('#prepared-text'),exact);
 
-    // Only additions/removals: no offered mappings but confirmed wording stays usable.
+    // Additions/removals remain visibly unsaveable; confirmed wording stays usable.
     await reset(); await confirm('Please send the umber parcel on fries day now.',true);
-    assert.equal(await selections.count(),0);
+    assert.equal(await selections.count(),1);
+    assert(await selections.nth(0).isDisabled());
     assert(await page.isDisabled('#missed-repair-approval'));
     assert((await reviewState.innerText()).includes('Additions and removals'));
     await page.click('#dismiss-missed-repair');
@@ -568,7 +570,13 @@ const fs = require('node:fs');
 """
 
 
-def run_checks(screenshots_dir: Path | None, *, serve: bool = False) -> None:
+def run_checks(
+    screenshots_dir: Path | None,
+    *,
+    serve: bool = False,
+    checks: str = CHECKS,
+    expected_counts: tuple[int, int] = (4, 5),
+) -> None:
     scratch = ROOT / ".amp/in/orb-backup"
     scratch.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="local-text-correction-check-", dir=scratch) as temporary:
@@ -647,7 +655,7 @@ def run_checks(screenshots_dir: Path | None, *, serve: bool = False) -> None:
                 [
                     "node",
                     "-e",
-                    CHECKS,
+                    checks,
                     f"http://127.0.0.1:{server.server_port}",
                     str(screenshots_dir.resolve()) if screenshots_dir else "",
                 ],
@@ -662,10 +670,10 @@ def run_checks(screenshots_dir: Path | None, *, serve: bool = False) -> None:
             with sqlite3.connect(database.path) as connection:
                 assert connection.execute(
                     "SELECT COUNT(*) FROM personal_correction_episodes"
-                ).fetchone() == (4,)
+                ).fetchone() == (expected_counts[0],)
                 assert connection.execute(
                     "SELECT COUNT(*) FROM personal_correction_episode_mappings"
-                ).fetchone() == (5,)
+                ).fetchone() == (expected_counts[1],)
                 assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
             print(result.stdout.strip())
         finally:

@@ -1889,7 +1889,7 @@ async function settle() {
 }
 
 (async () => {
-  vm.runInNewContext(process.argv[1], context);
+  vm.runInNewContext(require('node:fs').readFileSync(0, 'utf8'), context);
   await settle();
   const original = elements["#original-text"];
   const prepared = elements["#prepared-text"];
@@ -1925,7 +1925,8 @@ async function settle() {
 """
 
     result = subprocess.run(
-        ["node", "-e", harness, script],
+        ["node", "-e", harness],
+        input=script,
         check=True,
         capture_output=True,
         text=True,
@@ -2032,7 +2033,7 @@ const settle = async () => {
 };
 
 (async () => {
-  vm.runInNewContext(process.argv[1], context); await settle();
+  vm.runInNewContext(require('node:fs').readFileSync(0, 'utf8'), context); await settle();
   const original = elements["#original-text"];
   const defaultMode = elements["#default-preparation-mode"];
   const draftMode = elements["#draft-preparation-mode"];
@@ -2442,7 +2443,7 @@ const settle = async () => {
 """
 
     result = subprocess.run(
-        ["node", "-e", harness, script], capture_output=True, text=True
+        ["node", "-e", harness], input=script, capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
     observed = json.loads(result.stdout)
@@ -2582,7 +2583,7 @@ const settle = async () => {
 };
 
 (async () => {
-  vm.runInNewContext(process.argv[1], context); await settle();
+  vm.runInNewContext(require('node:fs').readFileSync(0, 'utf8'), context); await settle();
   elements["#original-text"].value = "Original one";
   await elements["#original-text"].dispatch("input", { isTrusted: true });
   await prepare(); await settle();
@@ -2649,7 +2650,7 @@ const settle = async () => {
 """
 
     result = subprocess.run(
-        ["node", "-e", harness, script], check=True, capture_output=True, text=True
+        ["node", "-e", harness], input=script, check=True, capture_output=True, text=True
     )
 
     assert json.loads(result.stdout) == {
@@ -2841,7 +2842,8 @@ const context = { document, window, navigator, fetch, AbortController, Promise, 
   crypto: require("node:crypto").webcrypto };
 async function settle() { await new Promise((resolve) => setImmediate(resolve)); }
 (async () => {
-  vm.runInNewContext(process.argv[1], context); await settle(); await settle();
+  vm.runInNewContext(require('node:fs').readFileSync(0, 'utf8'), context);
+  await settle(); await settle();
   elements["#original-text"].value = "send teh report";
   await elements["#original-text"].dispatch("input");
   await prepare(); await settle();
@@ -2912,7 +2914,7 @@ async function settle() { await new Promise((resolve) => setImmediate(resolve));
 })().catch((error) => { process.stderr.write(error.stack); process.exit(1); });
 """
     result = subprocess.run(
-        ["node", "-e", harness, script], check=True, capture_output=True, text=True
+        ["node", "-e", harness], input=script, check=True, capture_output=True, text=True
     )
     observed = json.loads(result.stdout)
 
@@ -2974,6 +2976,7 @@ def test_workspace_initialization_focuses_only_an_empty_original_editor(
     script = TestClient(create_app(initialized_settings)).get("/static/app.js").text
     harness = r"""
 const vm = require("vm");
+const script = require('node:fs').readFileSync(0, 'utf8');
 
 async function run(originalValue) {
   let focusCalls = 0;
@@ -3038,7 +3041,7 @@ async function run(originalValue) {
     document, window, fetch, AbortController, Promise, console,
     crypto: require("node:crypto").webcrypto,
   };
-  vm.runInNewContext(process.argv[1], context);
+  vm.runInNewContext(script, context);
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   return { focusCalls, originalValue: original.value };
@@ -3051,7 +3054,8 @@ Promise.all(runs).then(
 """
 
     result = subprocess.run(
-        ["node", "-e", harness, script],
+        ["node", "-e", harness],
+        input=script,
         check=True,
         capture_output=True,
         text=True,

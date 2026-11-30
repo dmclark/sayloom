@@ -365,11 +365,13 @@ const fetch = async (url, options = {}) => {
       expected_authorization_generation: 0,
       candidates: [
         { operation: "replacement",
+          identity_key: ["umber", "amber"],
           original_span: { start: beforeReplacement, end: beforeReplacement + 5, text: "umber" },
           prepared_span: { start: afterReplacement, end: afterReplacement + 5, text: "amber" },
           context: "Carry amber parcel now.", queue_position: 1,
           inspection_reason: "Prepared replaces wording; verify meaning." },
         { operation: "addition",
+          identity_key: ["", "now"],
           original_span: { start: beforeAddition, end: beforeAddition, text: "" },
           prepared_span: { start: afterAddition, end: afterAddition + 3, text: "now" },
           context: "Carry amber parcel now.", queue_position: 2,
@@ -400,7 +402,8 @@ async function confirmReview(text) {
   await elements["#prepared-correction-form"].dispatch("submit"); await settle();
 }
 (async () => {
-  vm.runInNewContext(process.argv[1], context); await settle(); await settle();
+  vm.runInNewContext(require('node:fs').readFileSync(0, 'utf8'), context);
+  await settle(); await settle();
   const original = elements["#original-text"];
   original.value = "Before. Carry umber parcel. After.";
   await original.dispatch("input", { isTrusted: true });
@@ -478,7 +481,7 @@ async function confirmReview(text) {
 })().catch((error) => { process.stderr.write(error.stack); process.exit(1); });
 """
     result = subprocess.run(
-        ["node", "-e", harness, script], check=True, capture_output=True, text=True
+        ["node", "-e", harness], input=script, check=True, capture_output=True, text=True
     )
     observed = json.loads(result.stdout)
     binding = observed["candidateRequest"]
@@ -500,7 +503,7 @@ async function confirmReview(text) {
         },
         "overLimit": "error",
         "afterRemoval": "ready",
-        "selectedByDefault": [False],
+        "selectedByDefault": [False, False],
         "stale": "stale",
         "failureState": "error",
         "preparedAfterFailure": "Before. Carry amber parcel now. After.",

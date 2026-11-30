@@ -80,6 +80,7 @@
             <footer class="panel-footer original-panel-footer">
               <span><strong id="original-count">0</strong> characters</span>
               <div class="panel-footer-actions original-retry">
+                <button id="review-original" class="button button-quiet" type="button" title="Select wording in Original first">Review for Personal Corrections</button>
                 <span id="retry-cleanup-state" role="status"></span>
                 <button
                   id="retry-cleanup"
@@ -210,11 +211,23 @@
                   <header class="error-sheet-header">
                     <div>
                       <h2 id="missed-repair-title">Review Personal Corrections</h2>
-                      <p>Your corrected Prepared is ready. Choose which replacements to remember for future use; saving or dismissing never changes Prepared.</p>
+                      <p id="missed-repair-source-note">Choose replacements to remember for future use. Saving never applies wording, changes output, copies or delivers.</p>
                     </div>
                     <button id="close-missed-repair" class="dialog-close" type="button" aria-label="Dismiss Personal correction review">×</button>
                   </header>
                   <p id="missed-repair-review-state" class="missed-repair-review-state" role="status" aria-live="polite"></p>
+                  <section id="original-review-inputs" class="missed-repair-sentences" hidden>
+                    <div class="missed-repair-sentence">
+                      <label for="selected-original">Selected Original</label>
+                      <textarea id="selected-original" readonly></textarea>
+                    </div>
+                    <div class="missed-repair-sentence">
+                      <label for="original-intended">Intended wording</label>
+                      <textarea id="original-intended" placeholder="Supply what you intended; nothing is prefilled."></textarea>
+                    </div>
+                    <div id="original-review-alternatives"></div>
+                    <button id="derive-original-review" class="button" type="button">Review changes</button>
+                  </section>
                   <section id="missed-repair-sentences" class="missed-repair-sentences" aria-label="Saved episode sentences">
                     <div class="missed-repair-sentence">
                       <div class="missed-repair-field-heading">
