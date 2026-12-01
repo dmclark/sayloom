@@ -74,6 +74,7 @@ itself rather than being duplicated here.
 
 | Document | Superseded or completed by |
 | --- | --- |
+| [Contextual intended-wording repair research](archive/contextual-intended-wording-repair.md) | Historical exploratory findings dated 2026-10-09, with private wording omitted; not a selected strategy or current product authority. |
 | [Frozen provider-screening reference bundle](archive/provider-response-screening/README.md) | Historical synthetic fixtures, source configurations and non-executable runner; the current response-screening protocol governs separately authorized reuse. Historical approval/pricing fields grant no new execution permission. |
 | [Intended-meaning evidence collection contract](intended-meaning-evidence-collection-contract.md) | ADR-0002 and the live Personal Corrections direction. Retired historical contract retained at its current path; no live collection or participant-package tooling remains, and it grants no collection or evaluation authority. |
 | [Automatic strategy evaluation harness](archive/automatic-strategy-evaluation-harness.md) | Retired Smart-evaluation harness and evaluation-only adapters; implementation and dedicated tests removed. Former criteria are provenance, not a required ordinary-use assessment or a passed gate. |
