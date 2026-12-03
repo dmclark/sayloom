@@ -63,9 +63,15 @@ by Cleanup. Its meaning-bearing changes remain reviewable.
 _Avoid_: Cleanup, rewrite, transcript recovery
 
 **Prepared**:
-Sayloom's generated result after the selected processing path, or an explicitly user-confirmed
-replacement bound to the current Original. Its origin is identified as generated or user-confirmed.
+The current wording for immediate use: generated Prepared when available, otherwise a whole-Original
+copy, directly editable by the user. Generated wording, manual corrections and accepted suggestions
+remain distinguishable; the approved workflow makes Prepared also Outgoing.
 _Avoid_: Cleaned text, output
+
+**Outgoing**:
+The exact current Prepared wording available for explicit copying or delivery in the approved
+workflow, not a third editor or a separate Original/Prepared source choice.
+_Avoid_: Automatically sent text, separately edited output
 
 **Correction method**:
 A bounded way for Smart to propose or abstain from frontier repairs. An Automatic correction
@@ -101,6 +107,11 @@ The approved before wording that makes a saved Personal Correction a candidate f
 reuse. An addition/removal uses a phrase with enough unchanged wording to anchor the change;
 the trigger's presence alone does not establish that the correction fits.
 _Avoid_: Replacement command, empty alias, applicability restriction
+
+**Anchor**:
+Unchanged adjacent wording included to keep an addition/removal's reusable before and intended
+phrases nonempty; it is not the edit's location or evidence of contextual applicability.
+_Avoid_: Occurrence identity, semantic applicability, optimal context
 
 **Private correction profile**:
 Explicitly enabled, user-owned knowledge that may inform inspection-first assistance or Smart

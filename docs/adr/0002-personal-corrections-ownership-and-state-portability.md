@@ -34,6 +34,31 @@ inspection-first acceptance adaptation remain unresolved. Saving consent,
 independent states, portability, live-database deletion, backup policy and
 Personal-Corrections-before-inheritance order remain unchanged.
 
+## Prepared editing clarification — 2026-12-02
+
+The owner-approved [Prepared workflow](../personal-corrections-implementation-spec.md#approved-prepared-editing-workflow)
+replaces separate confirmation and Original-footer review with direct whole-passage
+Prepared editing and optional integrated saving. Eligible manual corrections and
+explicitly accepted suggestions default checked, but only **Save selected
+corrections** persists them. Unresolved findings supply no confirmed Intended
+wording; editing, accepting, leaving checked, copying and delivery save nothing.
+The finalized owner walkthrough also approves whole frozen Original retention
+with successful explicit saving, initially at most 100,000 Unicode code points,
+whole or nothing. Observed/source provenance remains separate; inspection,
+export and shared-evidence deletion cover Original, but automatic/provider reuse,
+full Prepared retention and draft recovery are not authorized. Drafts stay volatile.
+
+Whole selected Original replacement is intentionally unprompted; other discard
+warnings default on and are switchable off without weakening passage/save
+isolation. Preceding-first anchors with valid following fallback and adjustable
+alternatives are provisional reusable-phrase representation, not edit location
+or a proven permanent contextual-reuse requirement.
+
+These decisions refine authorization timing and backup policy as stated below;
+ownership, independent states and history/reuse boundaries remain intact. API,
+comparison/lineage, cutover and backup mechanisms remain engineering gates in the
+specification. No implementation or activation acceptance is established.
+
 ## Context
 
 Sayloom needs live, user-controlled personalization for one local user before
@@ -72,8 +97,14 @@ approves an **Original → Intended** mapping. Saving authorizes that correction
 for live use across later sessions. The authorization remains in force until
 the correction is edited, disabled, or deleted. Ordinary editing, processing,
 copying, delivery, dismissal, or inaction saves nothing.
-Editing ends the prior mapping's authorization. The edited Original → Intended
-mapping requires review and explicit save before it becomes authorized.
+Genuine management editing ends the prior mapping's authorization. The edited
+Original → Intended mapping requires review and explicit save before reuse.
+Passage-origin editing/replacement review does not suspend an active saved
+correction: it remains active until its specifically confirmed replacement
+successfully saves, atomically ending old authorization and establishing the
+reviewed revision. Cancellation/failure leaves it unchanged. Preserve existing
+disablement and concurrent management state; never infer the target from wording
+or silently replace distinct meanings/restrictions.
 
 **Complete-loop clarification, owner-confirmed 2026-10-11:** Original → Intended
 names the reviewed before/intended relationship, not a requirement to edit the
@@ -118,11 +149,17 @@ registered states, but it must preview the affected registered states and
 require confirmation before deletion. It does not search or mutate
 unregistered state directories.
 
-This decision governs live registered-state databases only. It does not decide
-whether managed SQLite backups containing Personal Corrections are omitted,
-purged, or retained, and neither deletion flow removes user-created exports.
-The backup-deletion policy remains deferred; no implementation may claim
-complete durable deletion until that policy is confirmed and verified.
+**Backup policy amendment, owner-confirmed 2026-12-02:** retain protected managed
+backups with a 30-day default and configuration-file override, including retained
+Original. This supersedes the omit/purge/retain decision left open earlier. Live
+deletion removes in-scope live records; older backups may retain deleted wording
+until expiry. Neither deletion flow removes user-created exports. Protection,
+configuration scope, legacy deadlines, expiry enforcement while stopped and
+deletion-safe restore remain design/verification prerequisites before activation.
+Restore must not silently reactivate deleted corrections. No immediate erasure
+from every copy or physical SQLite erasure is promised. Any further durable
+deletion bookkeeping needs an explicit retention contract; no hidden text audit
+copies. ADR-0003's separate history policy is not silently imported or weakened.
 
 ### Retire Evidence Collection before adding Personal Corrections
 

@@ -28,6 +28,61 @@ Evidence Collection is fully retired. Its Workspace, runtime, participant-packag
 implementation, administration, configuration, and dedicated tests are gone.
 Historical documents and Git history remain for provenance only.
 
+## Prepared workflow amendment — 2026-12-02
+
+The owner approved direct Prepared editing with optional integrated saving;
+[the reconciled specification](personal-corrections-implementation-spec.md#approved-prepared-editing-workflow)
+owns the exact replacement requirements and open decisions. Start from current
+Prepared or the whole Original, never a selected fragment. Prepared is Outgoing;
+copying/delivery stay explicit. Eligible manual corrections and explicitly
+accepted suggestions default checked; only **Save selected corrections** saves.
+Replace the confirmation step, outgoing selector and Original-footer review path.
+Older Original-first, two-path and unchecked-default clauses below are earlier
+planning/implementation references, not requirements to preserve those controls.
+Save authorization, binding, privacy and history/reuse safeguards remain intact.
+
+#209 retains backend validation, #210 owns unified browser reconciliation, #211
+retains read-only approval recovery and #212 owns affected-feature acceptance.
+#224 owns the new backend Original/provenance/named-replacement contract, receipt
+constraints and migration/pending-v2 cutover. The selected
+[Prepared engineering contracts](personal-corrections-implementation-spec.md#prepared-engineering-contracts)
+define shared comparison/evidence limits and lineage across #209/#210/#224;
+#210/#211 consume #224's contract and #212 follows all three. #135 owns retention
+inspection/export-v2/shared-evidence deletion; #134 owns backup protection,
+configuration, expiry and deletion-safe restore. They are ordinary-use prerequisites,
+not implied complete by #209 or by bounded #212 acceptance. #188 retains broader
+activation sequencing; no historical umbrella or inheritance work is resumed.
+
+Finalized policies supersede conflicting older clauses below: ambiguous changes
+need manual recognition-repair designation in optional details; generated repairs
+start unchecked and unknown/style-only changes remain ineligible. Whole selected
+Original replacement is unprompted, with fresh passage identity even for identical
+wording; other discard warnings default on and are switchable off, mechanism/UI
+deferred. Pending approvals remain immutable and stale results cannot overwrite
+new wording. Deliberately empty Prepared is empty Outgoing. Persistent draft
+recovery is deferred; unsaved editing/payloads stay in memory and can be lost on
+crash/completed reload.
+
+Passage-origin replacement leaves an active correction active until successful
+specifically confirmed save; genuine management editing still suspends immediately.
+Whole frozen Original (initially at most 100,000 code points, no truncation) commits
+atomically with mappings and requires inspection/export/deletion closure, not
+automatic/provider reuse. Anchors are provisionally preceding-first with valid
+following fallback and adjustable alternatives; they satisfy nonempty reusable
+representation, not edit location or proven contextual usefulness.
+
+Protected managed backups now have a 30-day default with configuration-file override;
+live deletion may leave wording until expiry and user exports remain outside scope.
+Legacy deadlines, stopped-service expiry and deletion-safe restore require design/
+verification. V3 API/receipt design, per-episode Original, exact retries and the
+no-new-v2-writes cutover are now specified, not implemented or performance-proven.
+Exact committed pending-v2 retries reconcile read-only; absent UUIDs cannot write.
+Preserve populated v2 data/receipts; pre-0007 content refusal remains independent.
+Backup configuration/mechanisms remain separate recommendations/gates. Complete affected
+isolated checks, then privacy/operational prerequisites and owner review before
+separate migration/restart/activation authorization. Any new retention policy needs
+explicit approval. This reconciliation starts no implementation and passes no gate.
+
 ## Current implementation sequence
 
 On 2026-11-10 the owner selected inspection-first assistance with useful
@@ -63,8 +118,9 @@ source-specific v2 Original/Prepared bindings, atomic approvals/reconciliation,
 capture events and migration direction from verified main. It is not the
 completed contribution, a selected ticket or permission to implement. Broader
 reuse, management/export representation and implementation remain separate work.
-Personal Corrections backup policy and saved-correction/history activation
-sequencing remain explicit owner decisions before applicable activation. The
+Personal Corrections backup mechanisms remain gated under the selected
+configurable 30-day protected-retention policy; saved-correction/history activation
+sequencing remains an explicit owner decision before applicable activation. The
 existing interim history exception is scoped to #197 and is not silently
 extended to saved corrections. Ordinary-use adoption requires no efficacy study.
 
@@ -137,8 +193,8 @@ obligations remain outstanding.
    now owns manual review/save representation, source-specific APIs, capture
    events and migration direction. Broader reuse and management/export design
    remain separate work; no implementation is selected. Personal Corrections
-   backup policy and its history activation sequence remain open; no default
-   is selected. History
+   backup mechanisms under the selected configurable 30-day protected retention
+   and its history activation sequence remain open. History
    still requires passage identity, event ordering, stale/late responses,
    crash/retry recovery, recording-failure behavior, pause/private semantics,
    deletion and managed-backup restore before recording activation. Obtain
@@ -243,7 +299,8 @@ Exact storage destinations, event/snapshot granularity, recording-failure
 behavior, pause/private-passage semantics, restore-safe deletion mechanics,
 diagnostic content limits, and review/reprocessing authorization UX remain
 unresolved before recording activation. No mechanism is selected here. The
-separate Personal Corrections managed-backup deletion question remains unresolved.
+separate Personal Corrections backup implementation remains gated under the
+selected configurable 30-day protected-retention policy.
 The interim #197 route does not waive these history requirements or authorize
 importing historical private records.
 
@@ -276,7 +333,7 @@ not selected build work or activated implementation. Separate authorization is
 required before technical implementation, document/tracker publication or
 operations. The [approved first-increment design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
 settles provider-free manual review/save representation. Broader representation,
-backup policy and saved-correction/history activation sequencing remain open as
+backup mechanisms and saved-correction/history activation sequencing remain open as
 described above. The historical umbrella
 and child graph are not resumed. Broader requirements and unrelated continuity
 work remain retained references, not authority to activate operations.
@@ -334,9 +391,10 @@ Within the retained capability, the dependency order remains:
    approval, durable `owner_id = "local"`, cross-session contextual use in
    inspection-first assistance and the retained Smart path,
    management, state-scoped live-database deletion, registered-state purge, and
-   export. A separate unresolved policy must decide how managed SQLite backups
-   containing Personal Corrections are handled before complete durable deletion
-   can be claimed; neither deletion flow removes user-created exports.
+   export. Implement and verify protected managed-backup retention (30-day default,
+   configuration-file override), expiry and deletion-safe restore before activation.
+   Live deletion may leave wording in backups until expiry; neither deletion flow
+   removes user-created exports or promises immediate erasure from every copy.
 4. **New-state inheritance:** copy and verify a transactional Personal
    Corrections snapshot from the eligible source explicitly activated for
    creation before activating the destination.
@@ -477,8 +535,9 @@ inform inspection-first assistance as well as Smart, never core Cleanup, under
 [PRODUCT.md](../PRODUCT.md#personal-corrections-and-research-boundary).
 Separate review of a successful Smart repair requires no
 retyping. Prepared-edit proposals include only the user's edit, not unrelated
-generated changes. All paths preview initially unchecked mappings and durable
-fields; one explicit Save selected saves atomically. Judging a repair correct,
+generated changes. The approved replacement previews durable fields and defaults
+eligible manual/accepted candidates checked; one explicit Save selected corrections
+saves atomically. Judging a repair correct,
 confirming Prepared, copying, dismissal, and ordinary preparation save nothing.
 Absent saved state means no enabled profile; first approved save creates an
 enabled correction. Later global disablement remains respected. The historical
@@ -577,7 +636,9 @@ disableable, and deletable for one local user.
 - Treat save as authorization for live use across sessions until edit,
   disablement, or deletion.
 - Let users inspect, edit, disable, and delete saved Personal Corrections.
-- Beginning an edit suspends reuse; cancellation retains old wording disabled.
+- Beginning a genuine management edit suspends reuse; cancellation retains old
+  wording disabled. Passage-origin replacement leaves active wording active until
+  successful specifically confirmed save; it cannot re-enable disabled state.
   Explicit re-enable restores unchanged authorization; edited mappings require
   reviewed save. Management never silently regenerates current Prepared.
 - Supply only enabled, approved knowledge owned by `local` for inspection-first

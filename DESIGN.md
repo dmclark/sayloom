@@ -297,6 +297,32 @@ behaviorally distinct.
 
 ### Outgoing selector and state
 
+**Approved replacement, 2026-12-02:**
+[The Prepared workflow](docs/personal-corrections-implementation-spec.md#approved-prepared-editing-workflow)
+makes directly editable Prepared also Outgoing, without the Original/Prepared
+selector described below. Copying and delivery remain explicit. Use the existing
+visual language and compact Inspection rows: checkbox, small optional-details
+control, linked wording and small inline Accept. Manual corrections and findings
+have distinct origins and matching wording/list colors; exact prototype color
+semantics still require production accessibility validation. No repeated visible
+Help labels, default-expanded explanations, separate Locate button or prototype
+annotation/simulated-save tooling is required. This is approved future design,
+not a claim that the application has changed. The remaining selector description
+records the earlier implementation presentation only.
+
+**Finalized workflow clarification, 2026-12-02:** Ambiguous changes need manual
+recognition-repair designation in optional details; generated candidates start
+unchecked and unknown/style-only changes are not eligible for Check all. Current
+Prepared is Outgoing even when deliberately empty. Whole selected Original
+replacement is unprompted and creates a new passage; other edit-discard warnings
+default on and can be switched off, with exact configuration/UI deferred. Drafts
+remain in memory only; do not promise crash recovery. Passage-origin replacement
+review leaves an active saved correction active until successful confirmed save;
+genuine management editing still suspends reuse. Anchor controls expose the
+provisional preceding-first/valid-following fallback and adjustable alternatives,
+not an optimal-context claim. Follow the specification's lifecycle/privacy gates;
+none of this changes runtime or authorizes implementation.
+
 The outgoing strip is the signature operational component. It begins with
 “Outgoing,” then a two-option Prepared/Original segmented control. The selected
 half is Thread Blue with bright text; the unselected half remains Bright Paper.

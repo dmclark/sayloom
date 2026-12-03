@@ -1,6 +1,6 @@
 # Personal Corrections implementation specification
 
-- **Status:** Bounded inspection-first contract and provider-free Original review/save technical design owner-approved; no build work selected or implementation activated
+- **Status:** Prepared editing workflow owner-approved 2026-12-02; earlier technical design retained where compatible; replacement implementation and activation not authorized here
 - **Scope:** Private, single-user Personal Corrections; retained Smart-specific technical references
 - **Execution authority:** [Personal corrections execution guide](personal-corrections-execution-guide.md)
 - **Product authority:** [`PRODUCT.md`](../PRODUCT.md)
@@ -41,7 +41,8 @@ references where compatible; they are not a ready-to-run implementation plan.
 The [approved first-increment technical design](#approved-provider-free-original-reviewsave-technical-design)
 settles provider-free Original review/save; broader reuse, management/export
 representation and implementation details outside that increment remain separate work.
-Backup policy and saved-correction/history activation sequencing remain open.
+Backup implementation and saved-correction/history activation sequencing remain
+gated; the later Prepared amendment selects configurable 30-day protected retention.
 
 **Owner amendment, 2026-11-12:** Initial inspection and explicit alternative
 application target current Original, without requiring generated Prepared.
@@ -62,6 +63,576 @@ application. State-root migration and Evidence Collection retirement precede
 this phase and are recorded complete in the execution guide. Personal
 Corrections still precede new-state inheritance.
 
+## Approved Prepared editing workflow
+
+**Precedence, 2026-12-02:** This section and
+[PRODUCT.md](../PRODUCT.md#user-confirmed-prepared) supersede the older
+selection-first entry, separate Prepared confirmation, unchecked initial
+selections and outgoing-source choice below. Those interaction details describe
+earlier designs/deliveries, not requirements for the replacement. Other bounded
+save, security and privacy requirements remain binding. The owner approved
+[prototype revision 3](https://ampcode.com/artifacts/visuals/prepared-corrections-prototype-6332a267-0bf3-4a27-8c91-109a4398d220)
+in the [approval thread](https://ampcode.com/threads/T-01a22e3b-be52-7173-81f6-307f81e1eec0).
+[Workflow notes](https://ampcode.com/artifacts/prepared-correction-workflow-dd2544c6-b993-4167-a71d-d126306caee0)
+provide supporting detail; their pre-approval draft status is superseded, not
+their explicit provisional boundaries.
+
+The [finalized owner walkthrough](https://ampcode.com/threads/T-01a23818-0529-7202-b8b7-19d78a746860)
+settles the later intent, warning, draft, replacement, size, provisional-anchor
+and backup policies below. These supersede conflicting earlier technical/policy
+clauses throughout this document; remaining mechanisms are explicitly gated.
+
+### Editing and optional saving
+
+- Start from current Prepared when available, otherwise copy the whole Original,
+  including with preparation Off or unavailable. Selection never limits the
+  starting passage. Original remains the reference; no parallel full-passage
+  editor is added to Inspection.
+- Edit Prepared directly for immediate use. Prepared is also Outgoing; copying
+  and delivery remain explicit. Remove the separate Prepared-confirmation step,
+  outgoing-source selector and Original-footer **Review for Personal Corrections**
+  path when implementing this replacement. These are approved future changes,
+  not claims that the existing application already behaves this way.
+- Show manual corrections alongside findings, explicitly identifying origin.
+  Link wording and list items in both directions with matching colors; activating
+  list wording selects the corresponding text, without a separate Locate button.
+  Unreliable/stale locations must not be guessed from identical wording elsewhere.
+- Eligible manual corrections and explicitly accepted suggestions default checked.
+  Recognition repairs already applied by generation in Prepared also appear as
+  color-linked candidates, with distinct provenance and initially unchecked for
+  saving. Selecting them explicitly approves their Intended wording for saving;
+  their presence in Prepared alone is not owner approval. Grammar/style-only
+  polishing is not a recognition-correction candidate. Ambiguous changes require
+  manual designation as recognition repairs in optional details before becoming
+  saveable, plus independent mechanical validation. Unknowns stay out of Check
+  all; designation alone saves nothing. No provider classifier is selected.
+  Unresolved findings, including findings with no alternative, cannot become
+  saved confirmed Intended wording. Explicit acceptance applies a chosen
+  suggestion to Prepared and makes an eligible correction checked; it does not
+  save. A checkbox used to accept an unresolved suggestion is an explicit
+  application action, not persistence approval on its own.
+- One **Save selected corrections** action atomically approves 1–20 checked
+  eligible mappings. Preserve source/display order and all bounded durable-field
+  previews. Editing, accepting, leaving checked, copying, delivery, dismissal and
+  inaction save nothing. Unchecking does not undo Prepared. Changing an anchor,
+  mapping or restriction requires renewed review/selection; default checking
+  does not authorize silent revision of approved fields.
+- **Check all** and **Uncheck all** affect eligible save candidates only. They
+  change selection, not Prepared; they neither apply unresolved suggestions nor
+  save anything.
+- Keep compact rows using the existing production visual language: checkbox,
+  small optional-details control (prototype ellipsis), wording and small inline
+  **Accept**. Do not repeat visible Help labels or expand explanations by default.
+  Prototype amber/wavy unresolved, blue/solid manual and violet/solid accepted
+  presentation remains subject to production accessibility validation. Annotation
+  and simulated-save controls are prototype tooling only; no save-message change
+  was requested.
+- Saving, unchecking or save failure does not undo Prepared. Preserve edits and
+  reviewed selections on failure for safe retry. Exact same-ID/same-payload
+  idempotence, atomic rollback and uncertain-commit reconciliation still apply.
+
+### Whole Original retention with saved corrections
+
+**Owner decision, 2026-12-02 — approved future behavior, not implemented:**
+when **Save selected corrections** successfully saves Personal Corrections,
+retain the whole frozen Original from that reviewed passage/revision with the
+saved corrections. Keep the actual Observed → Intended mapping and its source
+identified separately: Observed may come from Prepared, so the retained Original
+is not necessarily the mapping's before wording or verified spoken text.
+
+This is a data-model change with no change to the approved editing UI and no
+additional save step. Opening, editing, accepting suggestions or selecting
+checkboxes alone does not retain Original through this mechanism. Failed saves
+must not leave an independently retained snapshot; exact retry/idempotence,
+atomicity and passage/revision safeguards must cover the retention as well as
+the mappings. Never substitute a later Original for the reviewed snapshot.
+
+Retention preserves context for possible future use; it does **not** authorize
+automatic contextual reuse, provider transmission, training or evaluation of
+the retained passage. The historical-sentence exclusion from future processing
+requests remains binding and also applies to this snapshot. Existing authorized
+reuse of the approved mapping itself is unchanged. No automatic import or
+backfill from private history is authorized.
+
+Apply Personal Corrections' private-storage, inspection, export and deletion
+protections to the retained Original, including shared-record deletion scope.
+Development-state isolation remains unchanged. The initial whole-Original ceiling
+is 100,000 Unicode code points: retain the exact captured field value, including
+whitespace/newlines, or save nothing from the batch. Oversize Original blocks
+saving with an explanation, not editing/copying. Never truncate to optional-sentence
+limits. Storage representation and transport/schema validation remain engineering
+gates below. Managed-backup policy is now settled as protected retention, default
+30 days with a configuration-file override; activation mechanisms remain gated.
+
+This narrowly supersedes earlier clauses in this specification excluding full
+Original from durable correction records or save payloads. It does not authorize
+retaining full Prepared snapshots, provider output, credentials or private wording
+in logs/diagnostics, or turn candidate derivation into a persistence operation.
+
+The [context research report](https://ampcode.com/artifacts/recognition-correction-context-8e44b82d-b738-42a2-8501-3d8525e20c58)
+records evidence and limitations; its access follows the approval thread.
+[Johnson et al.](https://www.isca-archive.org/interspeech_2025/johnson25_interspeech.pdf)
+study human-corrected examples within a call, while
+[Jiang et al.](https://aclanthology.org/2024.lrec-main.341.pdf) study selected
+document context. They support considering richer text context, not a proven
+optimal anchor, full-passage retention requirement or Voiceitt efficacy claim.
+Retention is the owner's design choice, not a result established by those papers.
+Preceding-word-first is the approved provisional default, with valid following-word
+fallback and following/expanded alternatives available for review and adjustment.
+Show exact reusable phrases and independently revalidate each choice. Anchors
+satisfy the current nonempty reusable mapping representation, not edit location;
+exact identities/ranges/validated operations locate edits. They establish neither
+semantic applicability nor an optimal permanent reuse design. Retaining Original
+selects no future retrieval method or context window.
+
+### Passage lifecycle and saved-item authorization
+
+**Finalized owner policies, 2026-12-02:** Work on one live passage. Replacing the
+whole selected Original by dictate/paste is intentionally unprompted, even with
+dirty Prepared or identical replacement text. The replacement creates a fresh
+passage identity, retires old Prepared/unsaved selections and leaves saved
+corrections unchanged. Selection alone does not switch passages. An old-passage
+in-flight approval remains immutable and cannot change the new Outgoing.
+
+Other edit-discard warnings remain a long-term capability, on by default and
+switchable off via a flag or preference. Exact mechanism/UI is deferred; no
+settings screen is required. Cover partial Original edits, Clear, other switches,
+explicit regeneration and browser unload where supported. When a warning applies,
+cancel preserves exact text, identity and selection before loss; recommend Keep
+editing as the safe default. Disabling warnings changes prompting only, never
+passage isolation, saved authorization or stale-result protection. Saving/copying
+does not itself mean owner edits may be discarded. Every generation/Retry success
+and failure path must reject stale revisions rather than overwrite owner wording.
+Outgoing is current Prepared exactly, including deliberately empty Prepared.
+
+Persistent draft recovery is deferred for this increment. Unfinished Original,
+Prepared, edit history and pending approval payloads stay in memory, not browser
+storage or durable recovery records. Crash/completed reload can lose unsaved work;
+do not promise no-loss recovery. Read-only committed-approval reconciliation is
+distinct from draft recovery and absence of a receipt is not proof of noncommit.
+
+Passage-origin editing, replacement review, cancellation and failed saving leave
+the previously active saved correction active until a specifically confirmed
+replacement successfully saves. Show that named item's old/proposed mapping,
+operation, restriction and scope; never infer a target from equal wording or
+replace all matching Observed entries. Ambiguous lineage needs explicit management
+target selection or a reviewed distinct mapping. Successful replacement atomically
+ends the old authorization and establishes the reviewed revision. Preserve disabled
+entries/profile and concurrent management changes. Genuine management editing
+still suspends reuse immediately; cancellation leaves old wording disabled.
+
+Freeze the exact selected batch, Original, provenance and replacement confirmation
+independently of continued Prepared editing. Identical retry or read-only receipt
+lookup resolves uncertainty; altered payloads require new review, never an altered
+retry. Historical outcomes cannot reopen stale review or change newer output.
+
+### Retention privacy and backup policy
+
+Inspection, export and transactional deletion cover the exact retained Original
+and each mapping's actual source/provenance. Export must use a reconciled
+`personal-corrections-export-v2`, not silently change export-v1; legacy snapshots
+remain absent, never fabricated. Content-bearing responses are no-store and
+rendered as text. Recent lists are bounded summaries; detail retrieves Original.
+Never send retained Original/full episode objects to processing or providers.
+
+Deleting an entry/alias removes every affected shared episode, its entire Original,
+approval rows and linked events; preview shared-evidence loss and preserve unrelated
+current entries. No receipt mirror or content-bearing tombstone may reconstruct
+deleted text. Preserve/advance the surviving profile authorization generation even
+after its last entry is removed, so a deleted uncertain approval cannot replay as
+a fresh save. Deleted UUID receipts are unavailable, not indefinitely idempotent;
+never automatically resubmit them. Disablement retains Original. State inheritance,
+when separately delivered, must copy/verify the complete correction graph.
+
+**Owner-selected backup policy:** protected managed backups retain corrections and
+Original for a default 30 days, configurable through the private configuration
+file. Live deletion does not immediately delete every backup copy; deleted wording
+may remain until expiry. User-created exports remain outside managed deletion.
+Protection, override scope/allowlists, legacy deadlines, expiry while stopped and
+deletion-safe restore must be specified and verified before activation. Restore
+must not silently reactivate deleted corrections. Recommend creation-based expiry
+that copy/restore or default changes cannot silently extend; the exact mechanism,
+setting name and any additional deletion bookkeeping are not owner-approved
+implementation details. Do not introduce hidden private-text audit copies or claim
+physical SQLite free-page/WAL erasure. This policy supersedes older undecided
+omit/purge/retain alternatives below, not ADR-0003's separate history contract.
+
+### Retained invariants and open implementation decisions
+
+Preserve source provenance, exact passage/revision binding, stale/late-response
+protection and no overwrite of owner edits by generation or Retry. Manual
+candidate derivation is provider-free and writes nothing. Opening Prepared
+does not authorize unrelated generated differences as Personal Corrections.
+Save remains explicit, owner-scoped, bounded, revision-checked and atomic;
+management edits still suspend reuse. History is not reuse authorization.
+Cleanup independence, migration refusal, no startup migrations, deletion/export,
+backup and activation boundaries are unchanged.
+
+**Selected engineering contracts, not delivered features:** the shared limits,
+v3 API/receipts and pending-v2 cutover are specified in
+[Prepared engineering contracts](#prepared-engineering-contracts). These supersede
+the earlier recommendations and conflicting v2-only clauses below for the new
+workflow. They close design choices, not implementation or performance acceptance.
+
+- #209/#210/#224 implement the same bounded evidence and comparison rules;
+  #209 retains independent isolated-mapping validation, #210 owns volatile
+  operation/occurrence lineage, and #224 owns durable approval/receipt boundaries.
+- #224 uses per-episode Original, per-mapping provenance, exact retry and additive
+  migration preserving populated v2. No new v2 writes after cutover; committed
+  v2 receipts remain readable. Startup never migrates, clears, seeds or backfills.
+- #210 owns warning configuration detail, editor/source lineage, anchor controls,
+  empty Outgoing, passage guards and named replacement confirmation. #211 owns
+  read-only recent/detail recovery, not draft persistence or replacement writes.
+  Validate desktop keyboard/noncolor semantics, both link directions and zero-width
+  removals in production under separately authorized verification.
+- #135 owns inspectable Original, export-v2 and shared-evidence deletion closure;
+  #134 owns backup protection/expiry/configuration and deletion-safe restore.
+  These are ordinary-use activation prerequisites, not work implied complete by
+  #209. Any newly required product/privacy policy needs explicit owner approval.
+
+### Issue ownership and acceptance adaptation
+
+[#209](https://github.com/dmclark/sayloom/issues/209) retains independent backend
+derivation/approval validation; it does not settle anchor preference or editor
+comparison logic. [#210](https://github.com/dmclark/sayloom/issues/210) owns browser
+reconciliation to the unified Prepared interaction and optional mixed saving.
+[#211](https://github.com/dmclark/sayloom/issues/211) retains read-only approval
+recovery. [#224](https://github.com/dmclark/sayloom/issues/224) owns the new backend
+Original/provenance/replacement contract and migration/cutover gates; #210/#211
+depend on its shared contract, not completion of #209 alone.
+[#212](https://github.com/dmclark/sayloom/issues/212) must verify the replacement
+contract after #210/#211/#224, not preservation of the superseded two entry paths.
+[#135](https://github.com/dmclark/sayloom/issues/135) and
+[#134](https://github.com/dmclark/sayloom/issues/134) retain privacy/backup closure;
+[#188](https://github.com/dmclark/sayloom/issues/188) retains broader activation
+sequencing, including the independent history boundary. No historical umbrella
+or inheritance work is resumed by these dependencies.
+
+Later separately authorized acceptance must cover whole-passage entry with and
+without current Prepared, direct editing, both link directions, explicit
+acceptance versus saving, checked defaults versus unresolved findings, selected
+only mixed saving, unchecking without undo, safe failure/retry and exact Outgoing.
+Include repeated wording, neighboring unselected repairs and stale/late results.
+Also verify manual intent designation/style exclusion, generated unchecked
+defaults, exact empty Outgoing, same-text select-all passage replacement without
+warning, default-on/disabled other warnings, volatile-draft loss boundaries,
+active-until-success replacement versus management suspension, 100,000/100,001
+Original bounds, Unicode/newlines, exact/altered snapshot retries, replacement
+races/rollback and populated-v2 preservation. #212 records #134/#135 operational
+and privacy prerequisites separately from affected-feature acceptance.
+Resolve the open production decisions before claiming their acceptance; prototype
+checks do not establish production conformance or efficacy. No application code,
+operations, private-data access, provider calls or activation is authorized by
+this documentation/tracker reconciliation.
+
+### Prepared engineering contracts
+
+**Selected engineering design, 2026-12-02:** the following contracts are for
+separately authorized implementation. They do not reopen owner policies, resume
+#209 WIP, establish runtime feasibility or authorize migration/activation. The
+existing implementation is v2; the names and limits below describe its successor.
+
+#### Comparison and evidence limits
+
+Keep two comparisons: frozen Original → starting Prepared for generated changes,
+and starting → current Prepared for net owner edits. Original-seeded Prepared has
+no generated differences. Do not attribute generated wording to manual intent.
+Each of the three transient strings is at most 100,000 Unicode code points;
+exceeding a comparison limit leaves editing/copying available without truncating
+the passage or pretending that no changes exist.
+
+| Boundary | Initial hard limit and behavior |
+| --- | --- |
+| Candidate evidence | At most 64 connected regions and 64 occurrence records per request; no unbounded keystroke log. Excess regions remain visibly unreviewed; submit a bounded subset explicitly, never silently drop selected work. |
+| Local alignment | Each side of a region is at most 2,048 code points and 256 lexical tokens. Guard before alignment. Use bounded token dynamic programming with forward/reverse ambiguity checks; at most 65,536 token-pair cells per pass, 2,097,152 cells summed over **all** passes/validations in one request. Stop before exceeding the budget. No unrestricted whole-passage SequenceMatcher fallback. |
+| Editor lineage | At most 256 volatile splice/Undo transactions and 64 live connected evidence regions. Compact to base-coordinate ranges, not intermediate full texts. On capacity loss retire affected save evidence/selection and saved-item links; preserve current Prepared. Native Undo outside retained lineage is editable but cannot revive authorization. |
+| Approval | 1–20 visibly grouped mappings and at most 64 selected occurrence references in total; each occurrence belongs to exactly one mapping. No truncation to fit. |
+| Text fields | Reusable phrase sides 1–200 code points; per-mapping restriction and optional episode sentences at most 500 each. Exact Original 0–100,000 code points; no strip/normalization. |
+| Identifiers and offsets | Canonical lowercase UUID strings, optional identifiers null when unavailable; revisions/generations JSON-safe integers 0–2^53−1, entry revisions 1–2^53−1. Offsets are half-open code-point positions 0–100,000, checked against the named layer; phrase-local spans are 0–200. No UTF-16 offsets on the wire. |
+
+Linear scanning of the three complete strings for validation and captured-splice
+reconstruction is allowed. Alignment is local only. Regions derive from checked
+splices or bound generation/finding locations; absent reliable locations, only
+a whole region within these limits may use fallback alignment. A large whole
+paste or unlocated generated result is not silently divided by matching repeated
+substrings. Return `comparison_limit` or `ambiguous_location` for affected regions,
+retain any independently validated regions, and require renewed review after
+narrowing. A previous selection never survives a limit/ambiguity failure merely
+because wording matches. Snapshot saving still requires whole Original.
+
+The cell limits are a deterministic work envelope, **not measured latency**.
+#209/#210/#224 must share counting semantics, including reverse and phrase
+validation passes; #212 must exercise repetitive maximum-size inputs and worker/
+server responsiveness on the actual stack. Run browser alignment off the main
+editing path, coalesce to one active/latest request, and discard stale responses.
+Abort is an optimization, not the revision guard. Cleanup's unrelated alignment
+behavior is not changed by this correction-route contract.
+
+#### Source, occurrence and saved-item lineage
+
+The common `binding` contains `review_id`, `passage_id`, `original_revision`,
+`prepared_id`, `prepared_generation`, `prepared_revision` and `base_kind`
+(`generated` or `original_seed`). Revisions never rewind on Undo or equal text;
+new whole-Original replacement always creates a new passage identity. A candidate
+response echoes the entire binding, application instance and authorization
+generation. Starting Prepared is revision zero within its prepared ID/generation;
+current revision advances from zero. Original source revision equals the binding's
+Original revision; accepted source revision names its pre-application Prepared
+revision. Never round or wrap counters on the JavaScript boundary. Only an exact
+live binding can change current browser review state.
+
+Each occurrence has `occurrence_id`, `source_layer` (`original`,
+`starting_prepared`, `accepted_source`), `source_revision`, absolute
+`source_range` and `current_range`, plus `provenance` (`manual`, `generated`,
+`accepted_suggestion`, `mixed`) and `intent` (`recognition`, `style_only`,
+`unresolved`). Generated sources locate Original, net manual/mixed sources locate
+starting Prepared. An accepted suggestion records its pre-application revision,
+`finding_id` and `alternative_id` and a transient `accepted_source_text` (at most
+200 code points) equal to its exact reusable before phrase; its captured splice
+must reconstruct current wording in that region. Generated/mixed ancestry may
+include one generation request UUID and one accepted finding/alternative pair;
+additional or uncertain ancestry becomes unresolved, not an invented history.
+No provider response, explanation or arbitrary metadata object is carried.
+
+Candidate requests validate source slices against their declared full layer, or
+the bounded accepted source and checked splice. Region evidence consists of
+source/current ranges and compact composed splices (at most 64 total), each with
+source/current ranges; replacement text is sliced from current Prepared, not
+duplicated as a keystroke log. Validate order, unaffected gaps and reconstruction
+against the supplied layers. Accepted-source evidence also binds its current
+region; the server verifies consistency, not that a browser action or speech
+actually occurred. Splice history stays volatile and is not approval authority.
+
+Disjoint splices transform ranges while preserving occurrence identity. Touching
+a change, anchor or approval-bearing wording invalidates selection and replaces
+the candidate revision; boundary insertion at a zero-width location is overlap.
+Compose connected edits against the base; split only across independently
+unchanged boundaries. Repeated/moved/ambiguous overlaps remain unsaveable. Undo
+to base removes the net candidate; Redo cannot resurrect selection. A generated
+intermediate is never independently approved by selecting its edited descendant.
+
+Before Save, group only exact-equal mapping fields (operation, both phrases,
+spans, restriction and replacement target/confirmation), keeping first display
+order and every occurrence reference. Per-occurrence provenance remains distinct.
+Normalized-equivalent but differently displayed mappings require an explicit
+representation choice, not renderer deduplication. Source ranges locate reusable
+phrases; current ranges locate their resulting phrases, including zero-width
+change spans. Anchors cannot cross **any** neighboring change, selected or not.
+The server independently validates isolated operations, exact separators,
+nonempty phrases and adjacent anchors; intent designation alone cannot bypass it.
+
+A successful current receipt may attach `(approval_id, mapping ordinal, entry_id,
+saved_entry_revision)` to the exact selected occurrences. Later contiguous edits
+may carry that named ancestor solely as a replacement proposal, never as current
+authorization or checked selection. Disjoint edits preserve the link; merged,
+split, multi-target or lost lineage clears automatic targeting. Equal wording,
+normalization keys and historical recovery never create a saved-item link.
+Replacement always requires a fresh exact old/proposed preview and confirmation.
+
+#### Versioned API and transport
+
+Use `personal-correction-v3` on the existing provider-free
+`POST /api/personal-corrections/candidates` and `POST /api/personal-corrections/episodes`.
+Strict schemas reject unknown fields, duplicate JSON keys, wrong types and excess
+lists. Candidate input contains `correction_contract_version`, the common
+`binding`, `original_text`, `starting_prepared_text`, `current_prepared_text`,
+bounded regions/occurrences and requested phrase ranges. Candidate output contains
+binding/preconditions, ordered eligible or explained-unsaveable candidates and
+`comparison_status` (`complete`, `partial`, `limit`, `ambiguous`); it is not an
+authorization token. Partial results must identify unreviewed regions explicitly.
+Candidate derivation writes nothing, needs no prompt/provider and retains no cache.
+
+Save input contains `approval_id`, version, `source_mode=user_confirmed`,
+`application_instance_id`, `expected_authorization_generation`, the common binding,
+exact `original_text`, optional episode sentences and ordered `mappings`.
+Each mapping contains operation, exact reusable phrases, phrase-local change
+spans, its own `applicability_context`, ordered occurrence metadata above, and
+optional `replacement`. Only recognition-designated, independently valid mappings
+are admitted. No confirmation ID, global source kind, full Prepared, splice log
+or accepted-source text is saved. Approval validates the bounded phrases again;
+Original-layer ranges can also be checked against retained Original. Other source
+ranges are labeled client-declared historical metadata, not independently
+reconstructable full Prepared or proof that all browser differences were reviewed.
+Candidate validation plus live UI guards establish source consistency; do not
+invent signed review tokens or durable drafts to overstate server guarantees.
+
+For `replacement`, require `replace_entry_id`, `expected_entry_revision` and
+`confirmed_old` containing operation, exact phrases, restriction and enabled
+state. The containing mapping is the exact confirmed proposal; no second proposed
+copy. Scope is the named entry only. Null replacement means new/equivalent mapping,
+never inferred mutation. Existing equivalent disabled entries/profile stay disabled.
+
+Candidate/save routes accept uncompressed UTF-8 JSON only, at most 4 MiB
+(4,194,304 bytes) of actual body, enforced while streaming **before** buffering/
+JSON parsing regardless of Content-Length. Reject unsupported Content-Encoding;
+check declared oversize early but also count actual/chunked bytes. Do not widen
+unrelated routes. Within that cap, non-passage JSON (serialize compactly with
+ASCII escaping and replace the three passage strings with empty strings) is at
+most 512 KiB; apply the same envelope bound to Save with its one Original field.
+No arbitrary strings/objects beyond the bounded schema are allowed.
+
+Three 100,000-code-point strings cost at most 3,600,000 bytes under maximal
+12-byte escaped astral encoding. Adding the 524,288-byte non-passage allowance
+gives 4,124,288 bytes, below 4 MiB (empty-string quotes are already in the
+allowance). Thus a compact conforming client can represent the maximum text
+envelope; extra wire whitespace/escaping can still cause 413. This arithmetic
+does not prove parser memory, HTTP chunking or latency feasibility. Validate
+real transport enforcement and schema-generated worst cases before delivery.
+
+Snapshot/transient validators reject surrogate code points, NUL and C0/C1
+controls except tab, LF and CR; preserve all other code points and whitespace.
+Phrase/restriction validators retain their stricter existing rules. Offsets refer
+to the captured browser field value, not pre-browser newline bytes. Reject rather
+than normalize a mismatch. All content/error responses are no-store; validation
+errors must omit submitted values, private text, digests and raw parser errors.
+Use safe 413 `request_too_large`, 422 `invalid_review`, 409
+`personal_correction_version_conflict` / `approval_payload_changed` /
+`authorization_changed` / `replacement_conflict`, and 503
+`personal_correction_save_unavailable` with outcome unknown when commit cannot be
+established. No error clears Prepared, implicitly retries or creates a new UUID.
+
+#### Receipt, constraints and transaction
+
+Use one exact Original snapshot on `PersonalCorrectionEpisode`, not a shared
+snapshot table or content-bearing receipt mirror. Store v3 binding fields on the
+episode; store restriction, provenance/occurrence metadata, saved entry revision
+and replacement confirmation on its ordered mappings. Bounded occurrence metadata
+may be strict versioned JSON on each mapping; no occurrence-text archive or
+unbounded ancestry table. Historical mappings retain their exact approved wording
+when a current entry/alias is revised.
+
+Database checks require v3 Original present and within bounds (empty is distinct
+from null), required bindings/generations, valid enums, 1–20 mapping ordinals,
+phrase/spans/source range bounds and paired replacement fields. JSON validity/type/
+list bounds and parent-v3 required fields need insert triggers where CHECK cannot
+inspect the parent. Extend immutable episode/mapping UPDATE triggers to v3,
+including moving rows between versions; privacy DELETE remains possible.
+Keep owner-scoped approval uniqueness, owner-consistent entry/alias/episode foreign
+keys and restriction-sensitive mapping uniqueness. Store validation enforces
+contiguous order, total occurrence bound/unique IDs, grouping and count at least
+one before commit; the transactional store is the only supported writer.
+UUID syntax, Unicode validity, exact reconstruction and lexical meaning of spans
+are HTTP **and store** checks, not claims a SQL length check proves them.
+
+Under the existing `BEGIN IMMEDIATE` reservation:
+
+1. Validate bounded v3 input at the store boundary. Look up owner/approval UUID.
+   Compare the complete canonical approval, including exact Original, bindings,
+   instance/expected generation, ordered mappings/occurrences, provenance,
+   restrictions, optional sentences and replacement confirmations. Object-key
+   order/JSON escaping are irrelevant; array order and all string code points
+   are significant. Optional omitted fields become null; only a blank restriction
+   normalizes to null, before review/freeze. Never compare normalization keys or
+   a digest instead of approved text. Exact committed retry returns its receipt
+   before current instance/generation/target checks; altered payload conflicts.
+2. For a new UUID, check instance and profile generation, all isolated mappings,
+   target owner/revision/confirmed old values, duplicate targets and identity
+   collisions. No automatic latest-revision retry. An identity held by another
+   entry conflicts, even when that entry is disabled. Never merge/delete it.
+3. Insert Original and ordered evidence; create/equivalently reference new entries
+   or update only named replacement entries and their single current alias in
+   place. Preserve alias IDs and historical links; refuse unsupported multi-alias
+   targets rather than run legacy delete-all-aliases logic. Advance replaced entry
+   revision; preserve entry/profile disablement. Increment profile authorization
+   generation once per transaction containing replacements, not once per row.
+4. Append existing `alias_observed` capture events and commit everything together.
+   Any failure, including snapshot insertion or later replacement, rolls back the
+   entire batch. Retain no snapshot on failure and emit no processing-use event.
+
+The v3 receipt contains `receipt_version=personal-correction-receipt-v3`, immutable
+`approval` (the canonical submitted fields plus episode ID/time and per-mapping
+ordinal, entry/alias IDs and `saved_entry_revision`), and separate mutable
+`profile`/`corrections`. Do not use current rows to reconstruct historical approval
+or fill its saved revision. Exact retry means identical historical `approval`, not
+byte-identical current-state fields after later management changes. Return 201 on
+first commit and 200 on exact committed replay. Owner-scoped UUID detail returns
+the same versioned historical serializer, independently of current instance.
+
+`GET /api/personal-corrections/episodes` supplies recent summaries with `limit`
+1–50 (default 20), ordered newest-first by `(created_at, episode_id)` and a strict
+content-free keyset cursor. Summaries contain IDs/time/version/mapping count and
+snapshot availability only, never Original/phrases. Detail uses the existing UUID
+route; v1/v2 fields unavailable historically stay absent, not fabricated. Missing/
+deleted detail returns safe 404 approval-not-available, not proof of noncommit.
+Reads use one transaction and write nothing; #211 renders text/no-store, never
+restores a stale editor or attaches links to newer work. #135 includes this exact
+graph in export-v2 and shared-evidence deletion; no duplicate detail API is needed.
+
+#### Additive migration and pending-v2 cutover
+
+Add a forward revision after `0007_personal_corrections_v2`; preserve every
+populated v2 entry, alias, episode, mapping, event, ID, timestamp, generation and
+disabled state. New nullable columns remain null on legacy rows. Do not fabricate
+Original, provenance or historical saved-entry revisions from current entries.
+Keep existing v2 receipt serialization unchanged, including its absence of new
+fields; v1 remains readable as legacy detail/export where representable, not a
+newly invented v2 receipt. Update readiness revision only with matching code;
+ordinary startup never migrates. The older pre-0007 content refusal still applies.
+Downgrade refuses if any v3 episode or other v3-only authorization/metadata would
+be lost, before dropping anything; no discard-Original downgrade option.
+
+**Cutover choice: no new v2 writes, with read-only pending reconciliation.**
+Before separately authorized cutover, drain live v2 saves while the old runtime
+is available: stop initiating saves and let known in-flight outcomes settle.
+This is a precondition, not permission to clear drafts or claim all clients were
+found. Interrupted/unknown pending v2 requests remain possible and are handled:
+
+- Existing committed owner/UUID + exact validated v2 payload: return unchanged v2
+  historical receipt, even from an old instance. Changed same-ID payload conflicts.
+- UUID absent after cutover: return 409 version conflict with explicit reload and
+  read-only UUID/recent lookup guidance, **without any write**. Absence means
+  unavailable here, not proof no save ever happened. Candidate v1/v2 and new legacy
+  write paths also return version conflict; no compatibility bypass.
+- Never convert a pending v2 request into v3, infer Original from it, or resend it
+  under a new UUID automatically. A fresh v3 save requires current full review and
+  Original. Reload may lose volatile drafts; no new durable recovery is introduced.
+- Duplicate requests straddling the switch serialize on the database writer:
+  either old v2 committed before cutover and is reconciled, or the new runtime
+  rejects an absent UUID. Quiesce the old writer before changing readiness/schema;
+  never run mismatched old/new writers concurrently. Migration execution, stopping
+  runtimes and release operations remain separately authorized, not runbook actions
+  executed by this design.
+
+#### Discriminating future acceptance
+
+These are synthetic mechanics/contract checks, not reusable owner repair examples
+or efficacy evidence. Recognition-intent fixtures must distinguish intended-text
+recovery (including correctly spelled substitutions/additions/removals) from
+deliberate style rewrites and unchanged preservation controls; spelling-only cases
+do not cover the product goal.
+
+- At each region/token/cell/list/body boundary and one beyond, reject before
+  excess work; repetitive 100,000-code-point passages remain editable/copyable.
+  Count every reverse/local validation pass; do not return an empty success after
+  budget exhaustion. Exercise chunked/no/false Content-Length and escaped astral
+  JSON, not only ordinary UTF-8. No raw validation input appears in errors/logs.
+- Generated edit in A plus manual edit of the second repeated phrase in B:
+  selection saves only B with truthful layer, no substring relocation. Test
+  touching anchors, zero-width boundaries, IME, Undo outside retained history,
+  mixed ancestry, 64/65 occurrences and normalized-but-not-exact grouping conflicts.
+- Freeze Save, then edit or replace Original with identical text: receipt remains
+  historical, editor stays usable, no saved-item link moves to the new revision.
+  Saved ancestor with two possible targets requires explicit choice; no inference.
+- Same UUID with changed Original whitespace, provenance, occurrence order,
+  restriction or confirmed target conflicts; reordered JSON keys/escaping do not.
+  Exact retry after replacement/disable/restart returns the same historical
+  approval and separately current state, never re-enabling or reverting entries.
+- Two replacements of one target, another-entry identity collision and concurrent
+  disable/delete/edit fail the entire mixed batch. Failure after Original or first
+  replacement leaves zero partial snapshot/entry/event changes. Historical alias
+  links and disabled state survive a successful revision.
+- Populated v2, disabled-profile-only and empty-store upgrade; exact v2 pending
+  committed retry versus absent/altered retry after cutover; no fabricated legacy
+  fields or new v2 write. Deleted UUID plus retained generation cannot replay as
+  a fresh save. Lossy downgrade refuses; startup is readiness-only.
+
+No tests or transport/performance runs have established these outcomes yet.
+#212 verifies combined affected acceptance after the owners' individual checks;
+#135 privacy closure, #134 backup mechanisms and #188 saved-correction/history
+activation sequencing remain independent gates. Warning configuration and
+production accessibility remain #210 implementation details. Any new policy or
+retention requirement must return to the owner, not be inferred from these limits.
+
 ## Approved bounded inspection-first contract
 
 ### Scope and precedence
@@ -74,10 +645,14 @@ retrieval or extra highlights alone do not complete the contribution.
 
 This section governs the selected contribution where older generated-result
 state machines, replacement-only schema/API/events or Smart-only assessment
-references below differ. Existing Prepared-confirmation behavior remains
-intact. No historical issue graph, build prompt or assessment is activated.
+references below differ, except where the later
+[Prepared editing amendment](#approved-prepared-editing-workflow) replaces the
+interaction. No historical issue graph, build prompt or assessment is activated.
 
-### Original-bound review and independent save
+### Original-bound review and independent save (earlier entry design)
+
+The December 2 amendment replaces this selected-Original entry and its unchecked
+defaults, not the independent explicit-save, bounded-field or anchor safeguards.
 
 Separate review starts from a nonempty selection in current Original. Freeze
 exact Original, draft revision, selection offsets and selected Observed wording.
@@ -213,10 +788,10 @@ application is a user action, not proof of correctness or mapping causation.
 Exact revised event names remain technical design. Add no raw model output,
 efficacy feedback or content-rich activity capture to these minimized events.
 
-Personal Corrections backup policy remains undecided among the retained omit,
-purge and disclosed-retention options. Select and verify it before complete
-durable-deletion acceptance or activation of a complete contribution; assume no
-default. This does not weaken ADR-0003's restore-safe activity-history deletion.
+The later Prepared amendment selects protected backups with a configurable
+30-day default. #134 must specify/verify protection, expiry and deletion-safe
+restore before ordinary-use activation; live deletion can leave backup copies
+until expiry. ADR-0003's restore-safe activity-history deletion is separate.
 
 Prospective activity history and accessible review remain separately contracted
 obligations. Before saved-correction activation, decide explicitly whether an
@@ -247,6 +822,12 @@ their separate authorization boundaries. Browser acceptance remains deferred
 and unpassed, not a prerequisite to agreeing this contract.
 
 ## Approved provider-free Original review/save technical design
+
+**December 2 supersession:** This earlier increment remains technical provenance
+for bounded representation, validation, immutable approvals and recovery. The
+[Prepared amendment](#approved-prepared-editing-workflow) replaces its two browser
+entry paths and confirmation/unchecked-default clauses, including acceptance
+references below. Do not implement the superseded interaction literally.
 
 **Status: owner-approved technical design; no build work selected.** The owner
 approved the revised design in the [design and approval thread](https://ampcode.com/threads/T-21f6b7a5-3d3b-4c43-bdea-dbaa9b59dcc6),
@@ -316,7 +897,12 @@ Unicode code-point ranges and must slice their corresponding phrase exactly.
 The server independently validates the operation; submitted spans do not
 establish its classification.
 
-### Opening and editing Original review
+### Opening and editing Original review (superseded interaction)
+
+Retained for the earlier increment's provenance. Implement the unified
+[Prepared workflow](#approved-prepared-editing-workflow), not a second editor
+or Original-footer path. Bounds and renewed review of changed durable fields
+remain applicable; initial eligible selections now default checked.
 
 A desktop-accessible **Review for Personal Corrections** action requires a
 nonempty selection in current Original. Before focus moves, capture in browser
@@ -440,11 +1026,11 @@ Extend existing candidate and episode endpoints with `personal-correction-v2`.
 revision, initial selection and expanded source ranges. Candidate derivation
 accepts the transient Original snapshot and owner-supplied Intended wording.
 
-**Manual Prepared edit:** retain the existing binding to frozen starting
-Prepared and owner-confirmed wording, together with the existing Original
-revision, Prepared identity/generation and confirmation-validity checks.
-Candidate derivation accepts those transient before/after Prepared revisions.
-It does not require or invent an Original selection.
+**Manual Prepared edit:** the replacement retains exact starting/current
+Prepared and Original passage/revision provenance, not a separate confirmation
+step. Production binding and comparison details, including Original-seeded entry,
+remain open under the December 2 amendment. Do not invent an Original selection
+or treat the prototype alignment as validation.
 
 Both variants have a review identity and converge on the same bounded
 mapping/approval representation. Preserve their distinct source labels and
@@ -475,8 +1061,11 @@ Original-selection binding metadata includes passage/revision and
 initial/expanded source offsets. Manual Prepared binding metadata includes the
 relevant Prepared binding identities/revisions, with no invented
 Original-selection offsets. Approval contains no full Original or Prepared
-snapshots. The server validates bounded representation and transaction
-preconditions. The browser establishes whether its live passage still matches
+snapshots in this earlier increment. The later
+[retention amendment](#whole-original-retention-with-saved-corrections) requires
+the reviewed whole Original to be retained on successful save; its payload and
+binding design must be reconciled before implementation. The server validates
+bounded representation and transaction preconditions. The browser establishes whether its live passage still matches
 the frozen review. Client-supplied metadata is not independent server proof of
 the live draft. Responses identify the approval and review concerned; they
 cannot authorize reopening stale review.
@@ -564,10 +1153,10 @@ No save failure starts processing or a provider retry.
 
 ### Prepared compatibility and legacy writes
 
-Keep existing Prepared confirmation and its separate source-validity checks.
-Do not loosen them globally to accommodate Original review. Update both browser
-saving paths to v2. Preserve source labels, unchecked selections and the rule
-that confirming Prepared saves nothing.
+The December 2 workflow replaces the confirmation interaction and two separate
+browser entry paths. Preserve exact source-validity protections, source labels,
+v2 approval safeguards and no implicit saving while adapting the browser; do
+not preserve the old unchecked default or confirmation step as requirements.
 
 Retain read access to legacy records, but not a second v1 saving implementation:
 
@@ -593,10 +1182,13 @@ Do not create `profile_supplied` or `intended_produced` during manual saving.
 Capture events commit with approval. No additional feedback or activity-history
 capture is introduced.
 
-Only approved bounded wording is durable. Retain no full Original/Prepared
-snapshots or raw provider output, credentials in correction records, or private
-wording in errors, diagnostics or request logs. Development-state databases
-remain independent. Historical sentences never become future processing evidence.
+Only approved bounded wording is durable in this earlier increment, except for
+the whole Original required by the later
+[retention amendment](#whole-original-retention-with-saved-corrections).
+Retain no full Prepared snapshots or raw provider output, credentials in
+correction records, or private wording in errors, diagnostics or request logs.
+Development-state databases remain independent. Historical sentences never
+become future processing evidence.
 
 Future hard deletion must cover private approval fields and shared-episode
 consequences. Do not retain hidden receipt copies outside that scope. Deletion
@@ -684,7 +1276,7 @@ The contract is **repair → review → explicitly save → contextual reuse**:
   copying/delivery saves a correction.
 - Successful Smart repairs, user corrections to Prepared, and valid bound
   Original-edit capture share one explicit save review. It identifies the
-  before/after source, starts selections unchecked, previews all durable fields,
+  before/after source, previews all durable fields,
   and atomically saves 1–20 selected mappings. Generated changes outside a
   Prepared edit are not proposals from that edit.
 - Additions, removals, and replacements all support reuse. An addition/removal
@@ -709,8 +1301,9 @@ The contract is **repair → review → explicitly save → contextual reuse**:
   produced for every reusable operation without correctness/causation claims.
 - Download private export is a management action with no retained server copy.
   Live-database deletion scopes and shared-episode cascades remain binding.
-  Managed-backup policy stays deferred and blocks complete durable-deletion
-  acceptance; user-created exports are not removed by deletion.
+  The selected configurable 30-day protected-backup policy requires #134's
+  protection/expiry/restore verification before activation; live deletion is not
+  immediate erasure from backups, and user-created exports are not removed.
 
 Every lexical change remains reviewable with advisory uncertainty when Original
 is visible. Review does not gate copying/delivery; Outgoing is the exact visible
@@ -895,7 +1488,10 @@ one entry.
 
 Either or both sentence fields may be removed before approval. The surrounding
 Original, Prepared, Outgoing, task context, provider payload, and model output
-are never stored in these tables.
+are never stored in these tables under this earlier representation. The later
+[retention amendment](#whole-original-retention-with-saved-corrections) requires
+a separately designed whole-Original representation; do not overload or truncate
+it into these optional bounded sentence fields. Other snapshot exclusions remain.
 
 ### `personal_correction_episode_mappings`
 
@@ -1002,7 +1598,13 @@ generated-result Original-edit state machine and invalidation list below do
 not impose result/prompt prerequisites on manual review, invalidate manual
 Intended wording on settings changes, or roll back an already committed save.
 
-### Shared review entry paths
+### Shared review entry paths (earlier design)
+
+The December 2 [Prepared amendment](#approved-prepared-editing-workflow)
+supersedes the separate entry paths, confirmation step and unchecked defaults
+in this retained section and its later verification/build references. Their
+save, source-validity and privacy safeguards remain applicable. They are not
+instructions to preserve the superseded UI.
 
 Successful Smart repair review uses that repair's bound before/after values.
 Correct Prepared uses only its frozen starting Prepared and confirmed wording.
@@ -1288,24 +1890,19 @@ Deletion claims must name their scope: current-state UI deletion or confirmed
 purge across the previewed registered states. Neither flow claims deletion from
 unregistered directories, managed SQLite backups, or user-created exports.
 
-**Deferred privacy choice — blocks complete durable-deletion acceptance:** The
-controlled restart workflow creates full SQLite backups. D15 settles deletion
-from live current-state and registered-state databases only; it does not decide
-how backups containing Personal Corrections are handled. Before implementation
-claims complete durable deletion, confirm one of these policies:
-
-1. automatic lifecycle backups omit Personal Corrections tables;
-2. deletion also removes every in-scope managed backup that may contain
-   Personal Corrections, with a clear warning about loss of configuration
-   recovery; or
-3. deletion covers the selected live databases and future exports while prior
-   encrypted or access-controlled recovery snapshots follow a separately
-   documented retention period.
-
-The versioned private export remains user-created private data under every
-option and is never silently removed by UI deletion or registered-state purge.
+**Selected policy, implementation gated:** The
+[Prepared retention amendment](#retention-privacy-and-backup-policy) supersedes
+the older omit/purge/retain choice: protected backups, default 30 days with a
+configuration-file override. #134 owns protection, expiry and deletion-safe
+restore before activation. Live deletion does not immediately remove older
+backup wording. User-created exports are never silently removed by UI deletion
+or registered-state purge.
 
 ## Versioned private export
+
+**Earlier export-v1 reference:** #135 must reconcile this representation to
+export-v2 for the Prepared retention contract, including exact Original and
+provenance/revision metadata. Do not publish the changed shape under version 1.
 
 `GET /api/personal-corrections/export` produces UTF-8 JSON with
 `Content-Disposition: attachment`, `Cache-Control: no-store`, and media type
@@ -1556,16 +2153,18 @@ warned interim history route applies or history must be delivered first.
    provenance, deduplication, capture events and migration direction are settled
    by the approved first-increment design. Broader reuse, management/export
    representation and implementation remain separate work.
-2. **Managed-backup deletion — Deferred:** a separate policy and verification
-   remain required for complete durable deletion, not for agreeing this loop.
+2. **Managed-backup mechanisms — Gated:** protected retention is selected with a
+   configurable 30-day default; #134 still owns protection, legacy expiry,
+   stopped-service enforcement and deletion-safe restore before activation.
 3. **Export surface — Confirmed:** management-area Download, no server copy.
 4. **Exact management composition:** Navigation and component layout remain an
    implementation choice, but every durable field and destructive consequence
    must stay inspectable.
 
 Fuzzy aliases, outcome feedback, import, hosted ownership, device sync,
-retention windows, automatic formulaic rules, Keychain storage, and any use of
-episodes in evaluation are deferred product work, not implementation choices.
+retention beyond the selected backup policy, automatic formulaic rules, Keychain
+storage, and any use of episodes in evaluation are deferred product work, not
+implementation choices.
 
 ## Earlier ticket-reconciliation proposal — non-operative reference
 
