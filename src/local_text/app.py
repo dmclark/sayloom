@@ -1,15 +1,13 @@
 """FastAPI application entry point."""
 
 import re
-import unicodedata
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC
 from hashlib import sha256
 from html import escape
 from pathlib import Path
-from typing import Annotated, Literal
-from uuid import UUID
+from typing import Annotated
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, status
@@ -17,7 +15,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from local_text.cleanup import (
@@ -37,20 +35,26 @@ from local_text.cleanup import (
     OpenRouterAdapter,
     PreparationMode,
     SequentialCleanupProvider,
-    missed_repair_sentences,
 )
 from local_text.config import Profile, Settings, load_settings
 from local_text.correction_alignment import ComparisonLimit, comparison_work
+from local_text.correction_evidence import CorrectionEvidence, derive_evidence
 from local_text.database import ApplicationDatabase
 from local_text.personal_corrections import (
-    CandidateExpansion,
     PersonalCorrectionConflictError,
     PersonalCorrectionError,
     PersonalCorrectionNotFoundError,
     PersonalCorrectionRevisionConflictError,
     PersonalCorrectionStore,
     ReviewedApproval,
-    reviewed_candidates,
+)
+from local_text.prepared_corrections import (
+    WIRE_LIMIT,
+    PreparedApproval,
+    PreparedCandidateRequest,
+    PreparedConflict,
+    check_envelope,
+    strict_json_object,
 )
 from local_text.prompt_store import PromptNotFoundError, PromptRecord, PromptStore, SeedStateError
 from local_text.state import OutgoingStateStore, OutgoingStateUpdate
@@ -307,106 +311,6 @@ class PersonalCorrectionEntryUpdateRequest(PersonalCorrectionEntryCreateRequest)
     enabled: bool
 
 
-class PersonalCorrectionProvenance(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    source_mode: Literal["conservative", "smart", "user_confirmed"]
-    prompt_version_id: int | None = Field(default=None, ge=1)
-
-    @model_validator(mode="after")
-    def validate_provenance(self):
-        if (self.source_mode == "user_confirmed") != (self.prompt_version_id is None):
-            raise ValueError(
-                "manual confirmation has no processing prompt; generation requires one"
-            )
-        return self
-
-
-class PersonalCorrectionCandidateRequest(PersonalCorrectionProvenance):
-    before_text: str = Field(max_length=100_000)
-    after_text: str = Field(max_length=100_000)
-    correction_contract_version: str = Field(pattern=r"^personal-correction-v1$")
-
-
-class ManualCorrectionCandidateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    correction_contract_version: Literal["personal-correction-v2"]
-    source_mode: Literal["user_confirmed"]
-    prompt_version_id: None = None
-    review_id: str
-    passage_id: str
-    draft_revision: int = Field(ge=0, le=2**63 - 1)
-    before_text: str = Field(max_length=100_000)
-    after_text: str = Field(max_length=100_000)
-
-    expansions: list[CandidateExpansion] = Field(default_factory=list, max_length=64)
-
-    @field_validator(
-        "review_id", "passage_id", "prepared_id", "confirmation_id", check_fields=False
-    )
-    @classmethod
-    def canonical_id(cls, value: str) -> str:
-        if str(UUID(value)) != value:
-            raise ValueError("binding identifiers must be canonical UUIDs")
-        return value
-
-    @field_validator("before_text", "after_text", "original_text", check_fields=False)
-    @classmethod
-    def valid_revision(cls, value: str) -> str:
-        if any(unicodedata.category(c) == "Cs" or c == "\x00" for c in value):
-            raise ValueError("invalid source revision")
-        return value
-
-
-class PreparedCorrectionCandidateRequest(ManualCorrectionCandidateRequest):
-    source_kind: Literal["manual_prepared"]
-    prepared_id: str
-    prepared_generation: int = Field(ge=0, le=2**63 - 1)
-    confirmation_id: str
-
-
-class OriginalCorrectionCandidateRequest(ManualCorrectionCandidateRequest):
-    source_kind: Literal["original_selection"]
-    original_text: str = Field(max_length=100_000)
-    selection_start: int = Field(ge=0, le=100_000)
-    selection_end: int = Field(ge=0, le=100_000)
-
-    @model_validator(mode="after")
-    def validate_selection(self):
-        if (
-            self.selection_end <= self.selection_start
-            or self.selection_end > len(self.original_text)
-            or self.original_text[self.selection_start : self.selection_end] != self.before_text
-        ):
-            raise ValueError("invalid Original selection")
-        return self
-
-
-class PersonalCorrectionReplacementRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    operation: Literal["replacement"]
-    observed_text: str = Field(min_length=1, max_length=200)
-    intended_text: str = Field(min_length=1, max_length=200)
-
-
-class PersonalCorrectionApprovalRequest(PersonalCorrectionProvenance):
-    approval_id: UUID
-    correction_contract_version: Literal["personal-correction-v1"]
-    observed_sentence: str | None = Field(default=None, max_length=500)
-    intended_sentence: str | None = Field(default=None, max_length=500)
-    applicability_context: str | None = Field(default=None, max_length=500)
-    mapping: PersonalCorrectionReplacementRequest | None = None
-    mappings: list[PersonalCorrectionReplacementRequest] | None = Field(default=None, min_length=1)
-
-    @model_validator(mode="after")
-    def validate_selection(self):
-        if (self.mapping is None) == (self.mappings is None):
-            raise ValueError("provide either a replacement or selected replacements")
-        return self
-
-
 def _prompt_response(prompt: PromptRecord, *, active: bool) -> dict[str, object]:
     created_at = prompt.created_at
     if created_at.tzinfo is None:
@@ -479,9 +383,7 @@ def create_app(
                         model,
                         client,
                         quota_group_id=quota_group_id,
-                        traffic_diagnostics_enabled=(
-                            runtime.provider_traffic_diagnostics_enabled
-                        ),
+                        traffic_diagnostics_enabled=(runtime.provider_traffic_diagnostics_enabled),
                     )
                     if provider_id == "gemini"
                     else OpenRouterAdapter(
@@ -501,9 +403,7 @@ def create_app(
                         client,
                         model=model,
                         quota_group_id=quota_group_id,
-                        traffic_diagnostics_enabled=(
-                            runtime.provider_traffic_diagnostics_enabled
-                        ),
+                        traffic_diagnostics_enabled=(runtime.provider_traffic_diagnostics_enabled),
                     )
                 )
                 adapters.append(
@@ -535,13 +435,66 @@ def create_app(
 
     @application.middleware("http")
     async def correction_comparison_budget(request: Request, call_next):
-        if request.url.path in (
+        if request.method == "POST" and request.url.path in (
             "/api/personal-corrections/candidates",
             "/api/personal-corrections/episodes",
         ):
+
+            def failure(code, status_code=422):
+                return JSONResponse(
+                    status_code=status_code,
+                    headers={"Cache-Control": "no-store"},
+                    content={"detail": {"code": code}},
+                )
+
+            try:
+                content_type = request.headers.get("content-type", "").lower().replace(" ", "")
+                if (
+                    content_type not in ("application/json", "application/json;charset=utf-8")
+                    or request.headers.get("content-encoding") is not None
+                ):
+                    return failure("invalid_review")
+                declared = request.headers.get("content-length")
+                if declared is not None:
+                    if not declared.isascii() or not declared.isdecimal():
+                        return failure("invalid_review")
+                    if int(declared) > WIRE_LIMIT:
+                        return failure("request_too_large", 413)
+                body = bytearray()
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > WIRE_LIMIT:
+                        return failure("request_too_large", 413)
+                    body.extend(chunk)
+                value = strict_json_object(body.decode("utf-8"))
+                check_envelope(value)
+                version = value.get("correction_contract_version")
+                if version in ("personal-correction-v1", "personal-correction-v2") and (
+                    request.url.path.endswith("/candidates") or version == "personal-correction-v1"
+                ):
+                    return JSONResponse(
+                        status_code=409,
+                        headers={"Cache-Control": "no-store"},
+                        content={
+                            "detail": {
+                                "code": "personal_correction_version_conflict",
+                                "retry_action": "Reload; reconcile pending saves through read-only "
+                                "UUID or recent lookup without replaying a new UUID.",
+                            }
+                        },
+                    )
+                request._body = bytes(body)
+            except (ValueError, RecursionError):
+                return failure("invalid_review")
             with comparison_work():
-                return await call_next(request)
-        return await call_next(request)
+                result = await call_next(request)
+                result.headers["Cache-Control"] = "no-store"
+                return result
+        result = await call_next(request)
+        if request.url.path == "/api/personal-corrections/episodes" or request.url.path.startswith(
+            "/api/personal-corrections/episodes/"
+        ):
+            result.headers["Cache-Control"] = "no-store"
+        return result
 
     @application.exception_handler(ComparisonLimit)
     async def comparison_limit_error(request: Request, exc: ComparisonLimit):
@@ -561,7 +514,15 @@ def create_app(
                 headers={"Cache-Control": "no-store"},
                 content={
                     "detail": {
-                        "code": "invalid_personal_correction_request",
+                        "code": (
+                            "invalid_review"
+                            if request.url.path
+                            in (
+                                "/api/personal-corrections/candidates",
+                                "/api/personal-corrections/episodes",
+                            )
+                            else "invalid_personal_correction_request"
+                        ),
                         "message": "The request did not match the Personal corrections contract.",
                         "retry_action": "Review the current form values and retry.",
                     }
@@ -705,9 +666,7 @@ def create_app(
             personal_correction_failure(exc)
         return personal_correction_response(record)
 
-    @application.post(
-        "/api/personal-corrections/entries", status_code=status.HTTP_201_CREATED
-    )
+    @application.post("/api/personal-corrections/entries", status_code=status.HTTP_201_CREATED)
     def create_personal_correction() -> None:
         personal_correction_version_conflict()
 
@@ -745,58 +704,51 @@ def create_app(
 
     @application.post("/api/personal-corrections/candidates")
     def personal_correction_candidates(
-        request: (
-            PreparedCorrectionCandidateRequest
-            | OriginalCorrectionCandidateRequest
-            | PersonalCorrectionCandidateRequest
-        ),
+        request: PreparedCandidateRequest,
         response: Response,
     ) -> dict[str, object]:
-        if isinstance(request, PersonalCorrectionCandidateRequest):
-            personal_correction_version_conflict()
         require_configuration(require_prompt=False)
         response.headers["Cache-Control"] = "no-store"
-        observed_sentence, intended_sentence = missed_repair_sentences(
-            request.before_text, request.after_text
-        )
-        is_original = isinstance(request, OriginalCorrectionCandidateRequest)
-        comparison_status = "complete"
-        unreviewed_regions = []
         try:
-            candidates = reviewed_candidates(
-                request.before_text,
-                request.after_text,
-                source=request.original_text if is_original else request.before_text,
-                source_offset=request.selection_start if is_original else 0,
-                original_selection=is_original,
-                expansions=request.expansions,
-            )
-            if any(candidate["reason"] == "ambiguous_location" for candidate in candidates):
-                comparison_status = (
-                    "partial" if any(c["saveable"] for c in candidates) else "ambiguous"
-                )
-                unreviewed_regions = [{"region_position": 1, "reason": "ambiguous_location"}]
-        except ComparisonLimit:
-            candidates = []
-            comparison_status = "limit"
-            unreviewed_regions = [{"region_position": 1, "reason": "comparison_limit"}]
-        except PersonalCorrectionError as exc:
-            personal_correction_failure(exc)
+            authorization_generation = personal_corrections.read().authorization_generation
+        except SQLAlchemyError as exc:
+            raise HTTPException(
+                503,
+                detail={"code": "personal_correction_approval_unavailable"},
+                headers={"Cache-Control": "no-store"},
+            ) from exc
         return {
-            **request.model_dump(
-                mode="json", exclude={"before_text", "after_text", "original_text", "expansions"}
-            ),
+            "correction_contract_version": request.correction_contract_version,
+            "binding": request.binding.model_dump(),
             "application_instance_id": personal_corrections.application_instance_id,
-            "expected_authorization_generation": (
-                personal_corrections.read().authorization_generation
+            "expected_authorization_generation": authorization_generation,
+            **derive_evidence(
+                CorrectionEvidence.model_validate(
+                    request.model_dump(exclude={"correction_contract_version"})
+                )
             ),
-            "candidates": candidates,
-            "comparison_status": comparison_status,
-            "unreviewed_regions": unreviewed_regions,
-            "observed_sentence": observed_sentence,
-            "intended_sentence": intended_sentence,
-            "applicability_context": None,
         }
+
+    @application.get("/api/personal-corrections/episodes")
+    def recent_personal_correction_approvals(
+        response: Response,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> dict[str, object]:
+        require_configuration(require_prompt=False)
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return personal_corrections.recent_approvals(limit=limit, cursor=cursor)
+        except ValueError as exc:
+            raise HTTPException(
+                422, detail={"code": "invalid_review"}, headers={"Cache-Control": "no-store"}
+            ) from exc
+        except SQLAlchemyError as exc:
+            raise HTTPException(
+                503,
+                detail={"code": "personal_correction_approval_unavailable"},
+                headers={"Cache-Control": "no-store"},
+            ) from exc
 
     @application.get("/api/personal-corrections/episodes/{approval_id}")
     def personal_correction_approval_detail(
@@ -828,14 +780,31 @@ def create_app(
 
     @application.post("/api/personal-corrections/episodes")
     def approve_personal_correction(
-        request: ReviewedApproval | PersonalCorrectionApprovalRequest, response: Response
+        request: PreparedApproval | ReviewedApproval,
+        response: Response,
     ) -> dict[str, object]:
-        if not isinstance(request, ReviewedApproval):
-            personal_correction_version_conflict()
         require_configuration(require_prompt=False)
         response.headers["Cache-Control"] = "no-store"
         try:
-            result = personal_corrections.approve_reviewed_mappings(request)
+            if isinstance(request, PreparedApproval):
+                result, created = personal_corrections.approve_prepared_mappings(request)
+            else:
+                result = personal_corrections.approve_reviewed_mappings(request)
+                created = False
+        except PreparedConflict as exc:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": exc.code,
+                    "retry_action": "Reload and review; use read-only UUID or recent lookup "
+                    "to reconcile an unknown save. Absence is not proof of noncommit.",
+                },
+                headers={"Cache-Control": "no-store"},
+            ) from exc
+        except ValidationError as exc:
+            raise HTTPException(
+                422, detail={"code": "invalid_review"}, headers={"Cache-Control": "no-store"}
+            ) from exc
         except PersonalCorrectionError as exc:
             personal_correction_failure(exc)
         except SQLAlchemyError as exc:
@@ -844,11 +813,11 @@ def create_app(
                 headers={"Cache-Control": "no-store"},
                 detail={
                     "code": "personal_correction_save_unavailable",
-                    "message": "The Personal Correction could not be saved.",
-                    "retry_action": "Retry while this review is current.",
+                    "message": "The save outcome is unknown.",
+                    "retry_action": "Reconcile this UUID without changing the approved payload.",
                 },
             ) from exc
-        response.status_code = status.HTTP_201_CREATED
+        response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         return result
 
     @application.post("/api/cleanup", response_model=CleanupResult)

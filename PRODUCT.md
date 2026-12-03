@@ -6,7 +6,7 @@
 - **Audience:** Product, design, engineering, research, and delivery contributors
 - **Authority:** This document is the sole authority for Sayloom's product
   vision, positioning, roadmap direction, audience, and scope.
-- **Confirmed:** 2026-10-01; owner direction amended 2026-11-18
+- **Confirmed:** 2026-10-01; owner direction amended 2026-12-02
 
 ## Authority and supersession
 
@@ -67,92 +67,103 @@ does not establish usefulness for other people or authorize broader claims.
 
 ## Core text model
 
-Sayloom uses three distinct values:
+The approved Prepared editing workflow uses these roles:
 
 - **Original:** The editable text received from Voiceitt, typing, or paste.
-- **Prepared:** Sayloom's generated result for the selected correction or
-  polishing mode, or an explicitly user-confirmed replacement bound to the
-  current Original. Its origin is identified as generated or user-confirmed.
-- **Outgoing:** The exact Original or Prepared value currently selected for
-  copying or delivery.
+- **Prepared:** The current wording for immediate use, starting from current
+  generated Prepared when available or the whole Original otherwise, then
+  directly editable by the user. Keep generated and user-made changes distinguishable.
+- **Outgoing:** The exact current Prepared wording available for explicit copying
+  or delivery, not a separate editable value or Original/Prepared source choice.
 
-The existing generation/confirmation correction loop is:
+The approved correction loop is:
 
 1. Voiceitt places text in Original.
-2. Sayloom generates Prepared text.
-3. The user reviews the result when needed.
-4. If Sayloom inferred the wrong wording, the user may edit Original and
-   regenerate, or explicitly confirm intended wording directly as Prepared.
-5. The user explicitly copies or delivers the selected Outgoing value.
+2. Start editing from current Prepared, or copy the whole Original if no current
+   Prepared exists. A text selection never limits the starting passage.
+3. The user inspects findings and directly edits Prepared or explicitly accepts
+   a suggestion. Original remains the reference.
+4. Optionally save selected eligible corrections for later contextual reuse.
+5. Explicitly copy or deliver Prepared as Outgoing.
 
-This loop avoids requiring approval for every changed word while keeping the
-user in control of intended meaning. Direct confirmation avoids entering the
-same intended wording again for copying or delivery; it does not alter Original.
+Editing for immediate use is primary; remembering Personal Corrections is
+optional. Editing and accepting suggestions change current Prepared immediately,
+without a separate confirmation step, implicit saving, copying or delivery.
 
 ## User-confirmed Prepared
 
-The next delivery adds inspection-first assistance with useful contextual
-influence from explicitly saved Personal Corrections, alongside the already
-selected prospective private history and accessible review. The existing
-Prepared-confirmation contract remains intact; inspection and suggestion
-application do not save Personal Corrections.
+**Owner amendment, 2026-12-02 — approved future behavior, not implemented
+acceptance:** The owner approved revision 3 of the
+[Prepared corrections prototype](https://ampcode.com/artifacts/visuals/prepared-corrections-prototype-6332a267-0bf3-4a27-8c91-109a4398d220)
+in the [approval thread](https://ampcode.com/threads/T-01a22e3b-be52-7173-81f6-307f81e1eec0).
+This replaces the separate Prepared-confirmation interaction, Original-footer
+**Review for Personal Corrections** entry and outgoing-source selector when the
+replacement is implemented. Earlier deliveries remain implementation provenance.
 
-The bounded delivery is recorded in [the Prepared-confirmation change](https://github.com/dmclark/sayloom/pull/167).
-That delivery is not complete-loop or runtime acceptance and does not restore
-Evidence Collection.
+Show manual corrections alongside detected findings in the inspection list,
+explicitly distinguishing their origins. Link each list item to its wording with
+matching colors; activating the wording selects the corresponding text without
+a separate Locate button. Keep compact rows using the existing visual language:
+checkbox, small optional-details control, wording and small inline **Accept**.
+No repeated visible Help labels or expanded explanations by default.
 
-An explicit **Correct Prepared** action opens an editing step starting from
-current Prepared and is hidden when no current Prepared exists. This is not an
-always-editable Prepared field. Opening the step freezes its starting text and
-supersedes pending generation for that draft; late responses cannot replace
-editing or confirmed wording.
+Eligible manual corrections and explicitly accepted suggestions default checked
+for saving. Recognition repairs already applied by generation in Prepared also
+appear color-linked, distinguishable from owner changes, and unchecked until
+approved for saving. Grammar/style-only polishing is not a recognition-correction
+candidate. Ambiguous changes require the owner's manual recognition-repair
+designation in optional details and mechanical validation before becoming
+saveable; unknowns stay out of Check all. Designation alone saves nothing.
+Unresolved findings cannot supply confirmed Intended wording.
+Applying a suggestion and saving it are separate actions. One explicit
+**Save selected corrections** action saves checked eligible candidates; editing,
+accepting, leaving checked, copying, delivery and inaction save nothing.
+**Check all** and **Uncheck all** affect eligible save candidates only, without
+changing Prepared, applying unresolved suggestions or saving.
+Unchecking does not undo Prepared. Save failure preserves Prepared and the
+reviewed selections for safe retry; unchanged idempotent approvals remain required.
 
-**Use as Prepared and select for copying/delivery** confirms the wording
-unchanged as Prepared and selects it as Outgoing. Empty or whitespace-only
-wording cannot be confirmed; the interface explains that intended wording is
-required. Confirmation runs no Cleanup or Smart processing and does not copy,
-deliver, submit to a destination, save a Personal Correction, or authorize
-research reuse. Copying and target delivery remain separate explicit actions.
+The prototype presents unresolved findings as amber/wavy, manual corrections as
+blue/solid and accepted suggestions as violet/solid. These are approved prototype
+presentation, not a validated production accessibility specification. Annotation
+and simulated-save controls are prototype tooling, not application requirements.
 
-Before confirming, the user may check **Also review for Personal Corrections**.
-This requests a separate review, not saving. Proposals compare only the editor's
-frozen starting Prepared with the exact confirmed wording; unrelated generated
-changes are not proposals. The bounded delivery offers nonempty replacements
-only, with initially unchecked selections and atomic **Save selected**. Saving,
-dismissal, or save failure leaves confirmed Prepared intact. No typo or
-capitalization normalization runs after confirmation.
+Retain exact passage/revision binding and stale/late-response protections.
+Generation or Retry must not overwrite owner-edited wording. Manual candidate
+review calls no provider and must not treat unrelated generated changes as
+owner-approved mappings. Work on one passage at a time. Whole selected Original
+replacement by dictate/paste is intentionally unprompted, even with dirty Prepared
+or identical replacement wording: establish a new passage identity and retire old
+Prepared/unsaved selections, without changing saved corrections or frozen old-passage
+approvals. Other edit-discard warnings are on by default and switchable off via a
+flag or preference; the mechanism/UI is deferred. Disabling warnings never weakens
+passage/save isolation. Outgoing is current Prepared exactly, even deliberately empty.
 
-Mapping fields remain editable. Choosing some or none preserves confirmed
-Prepared; retries preserve the approval and selection. Manual reviews work
-with preparation Off when a current Prepared exists.
+Unfinished editing and pending approval payloads stay in memory for this increment;
+persistent draft recovery is deferred. Crash/completed reload can lose unsaved work.
+Read-only reconciliation of committed saves is not draft recovery or a silent resave.
+Passage-origin edits/review/cancellation/failed saving leave a previously active
+saved correction active until its specifically confirmed replacement saves
+successfully. Genuine management edits still suspend reuse immediately; cancellation
+leaves old wording disabled. Neither path silently re-enables disabled state or
+overwrites distinct meanings/restrictions or concurrent management changes.
 
-Manual review is bound to that confirmed snapshot. Original changes or another
-correction opening invalidate it; settings changes do not. Failure recovery must
-not clear the current correction or confirmation.
-Manual review calls no provider and records user-confirmed provenance without a
-processing prompt. Complete-loop additions/removals and successful Smart-repair
-saving below are target requirements, not claims about that bounded delivery.
+Successful explicit saving retains exact whole frozen Original, initially at most
+100,000 Unicode code points, atomically with selected mappings. Preserve whitespace/
+newlines or save nothing; oversize blocks saving, not editing/copying. Original is
+separate from actual Observed/source provenance and gains no automatic/provider
+reuse permission. Inspection, export and shared-evidence deletion must cover it.
+Preceding-word-first anchors are an approved provisional default, with valid
+following fallback and adjustable following/expanded alternatives. They support
+the current nonempty reusable phrase representation, not edit location or proven
+semantic applicability; future reuse design may revise it. Production comparison,
+lineage/API/cutover mechanisms and accessibility remain engineering gates, not
+implemented capabilities. The prototype's simple alignment is not validation.
 
-- The correction is bound to the exact Original revision. Any change to
-  Original makes an open correction stale and prevents confirmation. A
-  previously confirmed replacement becomes unavailable for copying or
-  delivery; Outgoing falls back to current Original.
-- While editing or a confirmed replacement is current, automatic generation
-  cannot interrupt editing or overwrite confirmed wording while Original is
-  unchanged. Mode or guidance changes affect the next eligible generation.
-  Failure-only Retry respects these protections and visibly explains a block.
-- Cancelling discards unconfirmed edits and preserves the previously current
-  Prepared and Outgoing selection. If no current Prepared existed, Original
-  remains available. Cancellation does not revive or restart generation.
-- Failure-only Retry uses current Original in the currently selected enabled
-  mode, not confirmed Prepared. It cannot cancel an open correction or clear
-  confirmation to create a retry opportunity. Original remains usable while
-  eligible generation is pending or fails.
-- With no current Prepared, Original remains editable and explicitly available
-  for copying/delivery, including when preparation is Off or fails. The valid
-  bound Original-edit capture path may offer Personal Correction review.
-  Original-seeded manual Prepared confirmation is deferred. Clearing the draft
-  is separate from confirmation.
+The [implementation specification](docs/personal-corrections-implementation-spec.md#approved-prepared-editing-workflow)
+owns the reconciled requirements and open boundaries. This amendment authorizes
+neither implementation nor ordinary-use activation, private-data access or
+provider calls. It does not change contextual reuse, history or privacy obligations.
 
 ## Correction and polishing modes
 
@@ -298,11 +309,10 @@ Editing a saved mapping ends its prior authorization; the edited Observed →
 Intended mapping must be reviewed and explicitly saved before live reuse.
 
 The confirmed complete loop is **repair → review → explicitly save → contextual
-reuse**. A successful Smart repair can open a separate Personal Correction
-review without retyping; judging a repair correct does not save it. Successful
-Smart repairs, user corrections to Prepared, and valid Original-edit capture
-converge on the same explicit save boundary, with their before/after sources
-identified. The mapping's before value is not necessarily the Original field.
+reuse**. In the approved Prepared workflow, manual corrections and explicitly
+accepted suggestions share the inspection list and explicit save action without
+retyping. Judging a repair correct does not save it. Their before/after sources
+remain identified; the before value is not necessarily the Original field.
 
 Replacements, additions, and removals all support contextual reuse. Additions
 and removals require a short, user-reviewed before → intended phrase pair with
@@ -327,13 +337,12 @@ one must not overwrite another or silently broaden its scope.
 Saved mappings must usefully improve later assistance across sessions, including
 contextual issue spotting, not merely be stored, retrieved, or produce more
 highlights. A finding alone supplies no Intended wording and cannot create a
-mapping. The owner-approved inspection-first entry starts from selected current
-Original wording and opens separate Personal Correction review, even without a
-finding or current Prepared. The owner supplies Intended wording, or explicitly
-adopts and may edit an offered alternative, before separately reviewing and saving
-the mapping. Saving need not apply wording; editing or applying wording does not
-save. Existing explicit review and saving paths remain intact. Exact technical
-mechanics require a bounded implementation contract.
+mapping. The approved unified entry starts from the whole current Prepared or
+whole Original, not a selected fragment. The owner supplies Intended wording by
+editing Prepared or explicitly accepting a suggestion, then optionally saves
+eligible checked mappings. Saving and applying remain independent; existing
+save-authorization safeguards survive replacement of the older entry paths.
+Exact production derivation and recovery mechanics remain open.
 
 One Personal Corrections area manages all repair types. Editing suspends the
 saved correction's reuse until explicit reviewed save; cancelling retains the
@@ -377,7 +386,8 @@ or a time-limited experiment. Failures leave editing and copying independent.
 Retain spending safeguards, bounded requests and no automatic retries; exact
 checker/provider configuration and application timing remain unresolved.
 
-**Owner amendment, 2026-11-12:** Initial inspection and explicit alternative
+**Historical owner amendment, 2026-11-12 (editing surface superseded by the
+December 2 Prepared workflow; ordinary-use boundary retained):** Initial inspection and explicit alternative
 application target current Original, without requiring generated Prepared or
 completion of automatic Smart. Inspection alone does not invalidate confirmed
 Prepared; changing Original follows the existing Prepared/Outgoing invalidation
@@ -436,7 +446,7 @@ replacement discoverable directly from Prepared, including the previous wording
 for removals and replacements, and emphasizes uncertainty. Highlighting only the
 resulting word is insufficient. Exact visual treatment remains open. AI
 confidence is assistance, not proof; the user can edit Original and regenerate
-or explicitly confirm intended wording as Prepared.
+or directly edit Prepared under the approved replacement workflow.
 
 When Original is hidden, the workspace is in CART-style display mode. Prepared
 or fail-open text uses the available output space without inline correction
@@ -491,9 +501,12 @@ retained only for that deferred scope, not an instruction to build or launch it.
   diverge.
 - Limits UI deletion to the current state. Cross-state purge is a separate
   preview-and-confirm administration action over registered states only.
-- Makes no complete durable-deletion claim until a separate policy decides how
-  managed SQLite backups containing Personal Corrections are handled. Neither
-  live-database deletion flow removes user-created exports.
+- Uses protected managed backups with a 30-day default retention and a
+  configuration-file override for Personal Corrections and retained Original.
+  Live deletion can leave deleted wording in older backups until expiry; neither
+  live-database deletion flow removes user-created exports. Protection, expiry
+  enforcement and deletion-safe restore require design/verification before activation;
+  this is not immediate deletion from every copy or an implemented backup setting.
 
 ### Deferred hosted service
 
@@ -603,6 +616,11 @@ records optional atomic selected-replacement saving. It does not complete
 ordered mixed mappings, successful Smart-repair saving, contextual reuse, or
 complete-loop acceptance. Runtime acceptance remains unverified.
 
+The December 2 direct Prepared editing workflow is approved future behavior,
+not an application change made by this documentation reconciliation. The
+confirmation interaction, separate Original review and outgoing selector remain
+implementation gaps until separately authorized replacement and verification.
+
 ### Durable constraints
 
 - **Never block the user:** Original remains available, and unavailable or
@@ -638,6 +656,10 @@ The following remain open and must not be presented as committed behavior:
   correction.
 - Exact Cleanup lexical eligibility, abstention, and graduation thresholds.
 - The technical method for detecting and presenting uncertainty.
+- Prepared editing: bounded production comparison/derivation, source/saved-item
+  lineage, API/receipt/migration cutover and warning configuration mechanism.
+  The provisional anchor default, passage/replacement timing and volatile-draft
+  policy above are settled; production accessibility still requires validation.
 - Evidence-source selection and prompting methods, including phonetic support,
   prior-passage reuse and any Google integration; potential usefulness is not
   established effectiveness or permission to access private data.
@@ -651,9 +673,10 @@ The following remain open and must not be presented as committed behavior:
 - Hosted accounts, device sync, and their ownership boundary until a real
   multi-user, synchronization, or hosting requirement exists.
 - Keychain storage for API keys.
-- Whether managed SQLite backups containing Personal Corrections are omitted,
-  purged, or retained. Current-state deletion and registered-state purge apply
-  only to live databases and do not remove user-created exports.
+- Managed-backup protection, override scope, legacy deadlines, expiry including
+  stopped-service behavior and restore safeguards under the selected configurable
+  30-day retention policy. Any new durable deletion bookkeeping needs an explicit
+  retention contract; do not silently add private-text audit copies.
 - Any renewed research or evaluation purpose and contract.
 
 ## Evidence on Hand
@@ -679,7 +702,7 @@ The following remain open and must not be presented as committed behavior:
 1. **Correct intended text, not speech.** Sayloom works from imperfect text and
    never claims to verify audio it does not receive.
 2. **Keep the user authoritative.** Users can edit Original, regenerate
-   Prepared, explicitly confirm intended wording as Prepared, choose a
+   Prepared, directly edit intended wording in Prepared, choose a
    correction mode, and control personalization.
 3. **Make meaning-bearing changes reviewable.** Review supports trust without
    interrupting CART display.

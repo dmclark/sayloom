@@ -125,7 +125,68 @@ table or prompts. Live issues own actionable state. This reconciliation selects
 no build tickets, authorizes no operations, and retains Personal Corrections
 before new-state inheritance. Evidence Collection must not be reintroduced.
 
+## Prepared workflow amendment — 2026-12-02
+
+The owner-approved [Prepared workflow](personal-corrections-implementation-spec.md#approved-prepared-editing-workflow)
+supersedes this guide's earlier selection-first entry, separate confirmation,
+outgoing selector and unchecked defaults, including retained build prompts and
+acceptance references. Editing Prepared for immediate use is primary; optional
+saving is integrated into Inspection. Start with current Prepared or the whole
+Original, never a selected fragment. Eligible manual corrections and explicitly
+accepted suggestions default checked; only **Save selected corrections** saves.
+Unresolved findings cannot be saved as confirmed Intended wording. Unchecking
+does not undo Prepared; copying and delivery remain explicit.
+
+This is a documentation/tracker reconciliation, not replacement implementation
+or activation. #209 retains backend validation, #210 owns browser reconciliation,
+#211 retains read-only approval recovery and #212 verifies affected behavior.
+#224 owns the new backend Original/provenance/named-replacement contract and
+API/receipt/migration cutover gates. #210/#211 depend on that shared contract;
+#212 follows #210/#211/#224. #135 owns inspection/export-v2/shared-evidence
+deletion; #134 owns managed-backup protection/configuration/expiry/restore.
+These privacy/operational prerequisites remain required before ordinary use,
+not implied complete by #209 or bounded acceptance. #188 retains broader
+saved-correction/history activation sequencing.
+
+The finalized owner policies supersede conflicting older clauses and prompts in
+this guide: manually designate ambiguous recognition repairs in optional details;
+unknown/style-only changes are not save candidates. Generated repairs are distinct
+and initially unchecked. Whole selected Original replacement is unprompted and
+creates a fresh passage even for identical wording; other edit-discard warnings
+default on and are switchable off, mechanism deferred. No warning setting weakens
+immutable pending saves or stale-result isolation. Outgoing includes deliberately
+empty Prepared. Drafts/pending payloads remain in memory; persistent draft recovery
+is deferred and crash/completed reload can lose unsaved work.
+
+Passage-origin replacement leaves an active saved correction active until its
+specifically confirmed replacement successfully saves; genuine management editing
+still suspends immediately and cancellation leaves old wording disabled. Exact
+whole Original, initially at most 100,000 code points, commits atomically with the
+selected mappings or nothing does; no automatic/provider reuse permission follows.
+Provisional preceding-first anchors have valid following fallback and adjustable
+alternatives; they serve nonempty reusable phrase representation, not edit location.
+Protected managed backups use a configurable 30-day default; live deletion can
+leave wording in backups until expiry and never removes user exports. Mechanisms
+and deletion-safe restore remain gated, not runtime configuration delivered here.
+
+The selected [Prepared engineering contracts](personal-corrections-implementation-spec.md#prepared-engineering-contracts)
+now define bounded comparison/evidence and lineage (#209/#210/#224), v3 API/
+database/receipts and pending-v2 cutover (#224). Implement and prove those contracts
+only after separate authorization; their selection is not performance acceptance.
+Use per-episode Original, exact historical retry, no new v2 writes after cutover
+and read-only reconciliation of exact committed v2 retries. Preserve populated v2;
+the older pre-0007 content refusal does not permit clearing it. Warning mechanism
+and production desktop accessibility belong to #210. Before activation, complete
+#135 privacy closure and #134 backup/restore verification, then obtain separate
+operational authority. Any new product/privacy policy needs owner approval.
+Preserve explicit-save, binding, ownership, history and operational boundaries.
+Historical deliveries remain evidence for their original scope only.
+
 ## Current contract
+
+Apply the Prepared amendment above to entry, editing and selection defaults.
+The Original-first interaction described next is retained earlier design;
+its bounded saving/reuse and management safeguards remain current.
 
 The saving, ownership and management controls below also govern inspection-first
 reuse. The owner-approved entry starts from selected current Original wording,
@@ -144,8 +205,9 @@ of outstanding mapping-bearing results after management changes. The
 [approved first-increment technical design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
 now specifies manual review/save representation, v2 Original/Prepared bindings,
 immutable approvals, capture events and the forward-migration boundary. Broader
-technical design remains separate; no build work is selected. Existing
-Prepared-confirmation review remains intact.
+technical design remains separate; no replacement build work is authorized here.
+The December 2 amendment replaces Prepared-confirmation review, not its
+save-authorization or source-validity safeguards.
 
 The minimum integrates server-selected saved evidence in the existing Smart
 request, never Conservative/Cleanup, with no extra request stream or model pass.
@@ -157,8 +219,9 @@ engineering increment, not complete contextual or management/privacy delivery
 or authority for real-data activation. Its v2/manual validity and compatibility
 rules govern that increment over retained generated-result capture references
 below. Those references and historical execution prompts do not activate a phase.
-The historical umbrella and child graph remain inactive. Backup policy and the
-applicability of any warned interim history route remain explicit owner choices.
+The historical umbrella and child graph remain inactive. Backup mechanisms under
+the selected configurable 30-day protected-retention policy remain gated; the
+applicability of any warned interim history route remains an explicit owner choice.
 
 ### Ownership and activation
 
@@ -169,8 +232,9 @@ applicability of any warned interim history route remain explicit owner choices.
 - A newly reviewed and saved entry is enabled by default.
 - Saving authorizes that correction across later sessions until it is edited,
   disabled, or deleted.
-- Editing ends the prior mapping's authorization. The edited Original →
-  Intended mapping requires review and explicit save before reuse.
+- Genuine management editing ends the prior mapping's authorization. Passage-origin
+  edits leave it active until successful specifically confirmed replacement save;
+  failure/cancellation does not suspend it or re-enable disabled state.
 - Beginning a management edit suspends reuse; cancellation retains the old
   wording disabled. Explicit re-enable of an unchanged correction restores its
   existing authorization. Management does not silently rewrite Prepared.
@@ -274,10 +338,11 @@ Broaden retrieval only in response to observed misses.
   parallel states may diverge.
 - UI deletion affects only the current state. A separate administration command
   may purge registered states only after preview and confirmation.
-- Both deletion paths cover live databases only. Managed SQLite backup handling
-  remains unresolved, and user-created exports are not removed. Complete
-  durable deletion cannot be claimed until the backup policy is confirmed and
-  verified.
+- Both deletion paths cover live databases only. Protected managed backups have
+  a configuration-file-overridable 30-day default and can retain deleted Original
+  until expiry; user exports are not removed. Protection, expiry and deletion-safe
+  restore must be designed/verified before activation, not described as immediate
+  deletion from every copy.
 - API keys remain in protected shared configuration and never enter a Personal
   Corrections database, snapshot, or export. Keychain is deferred.
 

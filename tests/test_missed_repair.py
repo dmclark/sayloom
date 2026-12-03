@@ -8,23 +8,31 @@ import pytest
 from fastapi.testclient import TestClient
 
 from local_text.app import create_app
+from local_text.cleanup import missed_repair_sentences
 from local_text.config import Settings
 
 
-def candidate_request(before: str, after: str, prompt_version_id: int) -> dict[str, object]:
+def candidate_request(before: str, after: str) -> dict[str, object]:
     return {
-        "before_text": before,
-        "after_text": after,
-        "source_mode": "user_confirmed",
-        "prompt_version_id": None,
-        "correction_contract_version": "personal-correction-v2",
-        "source_kind": "manual_prepared",
-        "review_id": str(uuid4()),
-        "passage_id": str(uuid4()),
-        "draft_revision": 3,
-        "prepared_id": str(uuid4()),
-        "prepared_generation": 2,
-        "confirmation_id": str(uuid4()),
+        "correction_contract_version": "personal-correction-v3",
+        "binding": {
+            "review_id": str(uuid4()),
+            "passage_id": str(uuid4()),
+            "original_revision": 0,
+            "prepared_id": str(uuid4()),
+            "prepared_generation": 2,
+            "prepared_revision": 3,
+            "base_kind": "original_seed",
+        },
+        "original_text": before,
+        "starting_prepared_text": before,
+        "current_prepared_text": after,
+        "regions": [{
+            "source_layer": "starting_prepared",
+            "source_revision": 0,
+            "source_range": {"start": 0, "end": len(before)},
+            "current_range": {"start": 0, "end": len(after)},
+        }],
     }
 
 
@@ -38,21 +46,20 @@ def test_manual_candidates_require_schema_not_prompt_and_bound_code_points(
 
     monkeypatch.setattr("local_text.app.PromptStore.active", unavailable)
     client = TestClient(create_app(initialized_settings))
-    request = candidate_request("𐐀" * 100_000, "𐐀" * 100_000, 1)
+    request = candidate_request("𐐀" * 100_000, "𐐀" * 100_000)
+    request["regions"] = []  # No local alignment is needed for this unchanged control.
     response = client.post("/api/personal-corrections/candidates", json=request)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     result = response.json()
     assert result["candidates"] == []
-    for field in ("review_id", "passage_id", "draft_revision", "prepared_id",
-                  "prepared_generation", "confirmation_id", "source_kind"):
-        assert result[field] == request[field]
-    assert "before_text" not in result and "after_text" not in result
-    assert "selection_start" not in result and "selection_end" not in result
+    assert result["binding"] == request["binding"]
+    assert not {"original_text", "starting_prepared_text", "current_prepared_text"} & result.keys()
     assert result["expected_authorization_generation"] == 0
     for field, value in [
-        ("before_text", "𐐀" * 100_001), ("after_text", "bad\ud800"),
-        ("draft_revision", 2**63), ("prepared_generation", 2**63),
+        ("original_text", "𐐀" * 100_001), ("current_prepared_text", "bad\ud800"),
+        ("binding", {**request["binding"], "prepared_revision": 2**53}),
+        ("binding", {**request["binding"], "prepared_generation": 2**53}),
     ]:
         rejected = client.post(
             "/api/personal-corrections/candidates",
@@ -104,11 +111,10 @@ def test_candidate_endpoint_reuses_ordered_lexical_review_contract(
     expected: tuple[object, ...],
 ) -> None:
     client = TestClient(create_app(initialized_settings))
-    prompt_id = client.get("/api/config").json()["active_prompt_version_id"]
 
     response = client.post(
         "/api/personal-corrections/candidates",
-        json=candidate_request(before, after, prompt_id),
+        json=candidate_request(before, after),
     )
 
     assert response.status_code == 200
@@ -125,26 +131,16 @@ def test_candidate_endpoint_reuses_ordered_lexical_review_contract(
     assert candidate["queue_position"] == 1
 
 
-def test_candidate_sentences_exclude_neighbors_without_truncating(
-    initialized_settings: Settings,
-) -> None:
-    client = TestClient(create_app(initialized_settings))
-    prompt_id = client.get("/api/config").json()["active_prompt_version_id"]
+def test_sentence_helper_excludes_neighbors_without_truncating() -> None:
     long_word = "𐐀" * 501
     before = f"Neighbor before. Keep {long_word} teh. Neighbor after!"
     after = f"Neighbor before. Keep {long_word} the. Neighbor after!"
 
-    response = client.post(
-        "/api/personal-corrections/candidates",
-        json=candidate_request(before, after, prompt_id),
-    )
-
-    assert response.status_code == 200
-    result = response.json()
-    assert result["observed_sentence"] == f"Keep {long_word} teh."
-    assert result["intended_sentence"] == f"Keep {long_word} the."
-    assert "Neighbor" not in result["observed_sentence"]
-    assert len(result["observed_sentence"]) > 500
+    observed, intended = missed_repair_sentences(before, after)
+    assert observed == f"Keep {long_word} teh."
+    assert intended == f"Keep {long_word} the."
+    assert "Neighbor" not in observed
+    assert len(observed) > 500
 
 
 @pytest.mark.parametrize(
@@ -154,28 +150,16 @@ def test_candidate_sentences_exclude_neighbors_without_truncating(
         ("First. Last.", "First. Add me. Last.", "", "Add me."),
     ],
 )
-def test_candidate_whole_sentence_changes_do_not_prefill_neighbor(
-    initialized_settings: Settings,
+def test_sentence_helper_whole_sentence_changes_do_not_prefill_neighbor(
     before: str,
     after: str,
     expected_observed: str,
     expected_intended: str,
 ) -> None:
-    client = TestClient(create_app(initialized_settings))
-    prompt_id = client.get("/api/config").json()["active_prompt_version_id"]
-
-    response = client.post(
-        "/api/personal-corrections/candidates",
-        json=candidate_request(before, after, prompt_id),
-    )
-
-    assert response.status_code == 200
-    assert response.json()["observed_sentence"] == expected_observed
-    assert response.json()["intended_sentence"] == expected_intended
-    assert "Last." not in {
-        response.json()["observed_sentence"],
-        response.json()["intended_sentence"],
-    }
+    observed, intended = missed_repair_sentences(before, after)
+    assert observed == expected_observed
+    assert intended == expected_intended
+    assert "Last." not in {observed, intended}
 
 
 def test_manual_candidate_does_not_depend_on_active_prompt(
@@ -194,12 +178,13 @@ def test_manual_candidate_does_not_depend_on_active_prompt(
 
     response = client.post(
         "/api/personal-corrections/candidates",
-        json=candidate_request("Send teh report", "Send the report", original_prompt_id),
+        json=candidate_request("Send teh report", "Send the report"),
     )
 
     assert changed_prompt["id"] != original_prompt_id
     assert response.status_code == 200
-    assert response.json()["source_kind"] == "manual_prepared"
+    assert response.json()["binding"]["base_kind"] == "original_seed"
+    assert "prompt_version_id" not in response.json()
 
 
 def test_candidate_failure_is_private_and_candidate_review_writes_nothing(
@@ -217,8 +202,8 @@ def test_candidate_failure_is_private_and_candidate_review_writes_nothing(
             )
         }
 
-    invalid = candidate_request("Private teh text", "Private the text", 999_999)
-    invalid["draft_revision"] = 2**63
+    invalid = candidate_request("Private teh text", "Private the text")
+    invalid["binding"]["prepared_revision"] = 2**53
     failed = client.post(
         "/api/personal-corrections/candidates",
         json=invalid,

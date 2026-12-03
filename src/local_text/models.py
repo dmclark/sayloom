@@ -260,6 +260,10 @@ class PersonalCorrectionEpisode(Base):
     prepared_generation: Mapped[int | None] = mapped_column(Integer)
     confirmation_id: Mapped[str | None] = mapped_column(Text)
     applicability_context: Mapped[str | None] = mapped_column(Text)
+    original_text: Mapped[str | None] = mapped_column(Text)
+    original_revision: Mapped[int | None] = mapped_column(Integer)
+    prepared_revision: Mapped[int | None] = mapped_column(Integer)
+    base_kind: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -281,6 +285,10 @@ class PersonalCorrectionEpisodeMapping(Base):
     after_change_end: Mapped[int | None] = mapped_column(Integer)
     source_start: Mapped[int | None] = mapped_column(Integer)
     source_end: Mapped[int | None] = mapped_column(Integer)
+    applicability_context: Mapped[str | None] = mapped_column(Text)
+    occurrences_json: Mapped[str | None] = mapped_column(Text)
+    saved_entry_revision: Mapped[int | None] = mapped_column(Integer)
+    replacement_json: Mapped[str | None] = mapped_column(Text)
 
 
 class PersonalCorrectionEvent(Base):
