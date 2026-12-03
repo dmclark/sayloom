@@ -18,6 +18,7 @@ from test_personal_correction_approval import APPROVAL_TABLES, row_counts
 from local_text.admin import _alembic_config
 from local_text.app import create_app
 from local_text.config import Profile, Settings
+from local_text.correction_alignment import comparison_work
 from local_text.database import ApplicationDatabase
 from local_text.personal_corrections import (
     PersonalCorrectionConflictError,
@@ -63,7 +64,7 @@ def approval(instance_id, **changes):
 
 
 def save(store, payload):
-    return store.approve_reviewed_replacements(ReviewedApproval.model_validate(payload))
+    return store.approve_reviewed_mappings(ReviewedApproval.model_validate(payload))
 
 
 def client_and_payload(settings):
@@ -320,7 +321,7 @@ def test_store_rejects_unchecked_revision_overflow(initialized_settings, field):
     valid = ReviewedApproval.model_validate(payload)
     unchecked = valid.model_copy(update={field: 9223372036854775808})
     with pytest.raises(PersonalCorrectionError, match="invalid reviewed approval"):
-        store.approve_reviewed_replacements(unchecked)
+        store.approve_reviewed_mappings(unchecked)
     assert not any(row_counts(store.database.path).values())
 
 
@@ -478,8 +479,22 @@ def test_injected_store_failure_rolls_back_whole_batch(initialized_settings, fai
     store = PersonalCorrectionStore(database)
     payload = approval(
         store.application_instance_id,
-        selection_end=25,
-        mappings=[replacement(), replacement("ochre", "orange", source_start=20)],
+        selection_end=47,
+        mappings=[
+            replacement(),
+            {
+                **replacement("parcel", "blue parcel", source_start=20),
+                "operation": "addition",
+                "before_change_span": {"start": 0, "end": 0},
+                "after_change_span": {"start": 0, "end": 5},
+            },
+            {
+                **replacement("old box", "box", source_start=40),
+                "operation": "removal",
+                "before_change_span": {"start": 0, "end": 4},
+                "after_change_span": {"start": 0, "end": 0},
+            },
+        ],
     )
 
     def fail(_connection, _cursor, statement, _parameters, _context, _many):
@@ -501,9 +516,9 @@ def test_store_revalidates_unchecked_models_and_profile_generation(initialized_s
     valid = ReviewedApproval.model_validate(approval(store.application_instance_id))
     invalid = valid.model_copy(update={"mappings": ()})
     with pytest.raises(PersonalCorrectionError):
-        store.approve_reviewed_replacements(invalid)
+        store.approve_reviewed_mappings(invalid)
     saved = save(store, valid.model_dump())
-    assert store.approve_reviewed_replacements(valid) == saved
+    assert store.approve_reviewed_mappings(valid) == saved
     store.set_profile_enabled(False, expected_authorization_generation=0)
     with pytest.raises(PersonalCorrectionRevisionConflictError):
         store.set_profile_enabled(True, expected_authorization_generation=0)
@@ -552,7 +567,9 @@ def test_legacy_management_changes_invalidate_review_and_cannot_edit_v2(initiali
     legacy = PersonalCorrectionStore(
         ApplicationDatabase(Path(initialized_settings.database_path))
     ).create_entry(
-        intended_term="Other term", aliases=("other alias",), applicability_context=None,
+        intended_term="Other term",
+        aliases=("other alias",),
+        applicability_context=None,
     )
     stale = approval(payload["application_instance_id"])
     assert client.post("/api/personal-corrections/episodes", json=stale).status_code == 409
@@ -826,6 +843,20 @@ def test_approval_read_failure_is_private_safe_and_keeps_outcome_unknown(
     assert "private database" not in response.text
 
 
+@pytest.mark.parametrize("before,after", [("a" * 2049, "amber"), ("a " * 257, "amber")])
+def test_candidate_limit_is_explicit_not_empty_success(initialized_settings, before, after):
+    client, _ = client_and_payload(initialized_settings)
+    response = client.post(
+        "/api/personal-corrections/candidates", json=anchored_review(before, after)
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["comparison_status"] == "limit"
+    assert result["unreviewed_regions"] == [{"region_position": 1, "reason": "comparison_limit"}]
+    assert result["candidates"] == []
+    assert not any(row_counts(Path(initialized_settings.database_path)).values())
+
+
 def original_candidates(**changes):
     return {
         "correction_contract_version": "personal-correction-v2",
@@ -978,3 +1009,344 @@ def test_original_candidates_keep_all_rows_and_expose_equivalent_choices(initial
     first, second = response.json()["candidates"]
     assert first["identity_key"] == second["identity_key"] == ["umber", "amber"]
     assert first["original_span"]["text"] != second["original_span"]["text"]
+
+
+def anchored_review(before, after, *, source_kind="original_selection", **changes):
+    request = original_candidates(
+        original_text=before,
+        before_text=before,
+        after_text=after,
+        selection_start=0,
+        selection_end=len(before),
+        **changes,
+    )
+    if source_kind == "manual_prepared":
+        for field in ("original_text", "selection_start", "selection_end"):
+            request.pop(field)
+        request.update(
+            source_kind=source_kind,
+            prepared_id=str(uuid4()),
+            prepared_generation=9,
+            confirmation_id=str(uuid4()),
+        )
+    return request
+
+
+def approve_candidates(result, mappings):
+    bindings = {
+        field: value
+        for field, value in result.items()
+        if field in ReviewedApproval.model_fields and field != "application_instance_id"
+    }
+    if result["source_kind"] == "manual_prepared":
+        bindings.update(selection_start=None, selection_end=None)
+    return approval(result["application_instance_id"], **bindings, mappings=mappings)
+
+
+@pytest.mark.parametrize("source_kind", ["original_selection", "manual_prepared"])
+def test_independent_mixed_repairs_save_in_order_and_retry_exactly(
+    initialized_settings, source_kind, monkeypatch
+):
+    client, _ = client_and_payload(initialized_settings)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("anchored review must not call a prompt or provider")
+
+    monkeypatch.setattr("local_text.app.PromptStore.active", forbidden)
+    monkeypatch.setattr("local_text.app.CleanupService.clean", forbidden)
+    before = "🧭 send parcel; drop old box; umber."
+    request = anchored_review(
+        before,
+        "🧭 send blue parcel; drop box; amber.",
+        source_kind=source_kind,
+    )
+    counts = row_counts(Path(initialized_settings.database_path))
+    response = client.post("/api/personal-corrections/candidates", json=request)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert response.headers["cache-control"] == "no-store"
+    assert row_counts(Path(initialized_settings.database_path)) == counts
+    mappings = [candidate["mapping"] for candidate in result["candidates"]]
+    assert [
+        (m["operation"], m["reusable_before_text"], m["reusable_intended_text"]) for m in mappings
+    ] == [
+        ("addition", "send ", "send blue "),
+        ("removal", "drop old ", "drop "),
+        ("replacement", "umber", "amber"),
+    ]
+    assert mappings[0]["before_change_span"] == {"start": 5, "end": 5}
+    assert mappings[0]["after_change_span"] == {"start": 5, "end": 10}
+    assert mappings[1]["before_change_span"] == {"start": 5, "end": 9}
+    assert mappings[1]["after_change_span"] == {"start": 5, "end": 5}
+    for mapping, phrase in zip(mappings, ("send ", "drop old ", "umber"), strict=True):
+        if source_kind == "original_selection":
+            assert mapping["source_start"] == before.index(phrase)
+            assert before[mapping["source_start"] : mapping["source_end"]] == phrase
+        else:
+            assert mapping["source_start"] is mapping["source_end"] is None
+    payload = approve_candidates(result, mappings)
+    saved = client.post("/api/personal-corrections/episodes", json=payload)
+    assert saved.status_code == 201, saved.text
+    receipt = saved.json()
+    for expected, stored in zip(mappings, receipt["approval"]["mappings"], strict=True):
+        assert {key: stored[key] for key in expected} == expected
+    assert receipt["approval"]["source_kind"] == source_kind
+    if source_kind == "manual_prepared":
+        assert receipt["approval"]["selection_start"] is None
+        assert receipt["approval"]["prepared_id"] == request["prepared_id"]
+    counts = row_counts(Path(initialized_settings.database_path))
+    assert client.post("/api/personal-corrections/episodes", json=payload).json() == receipt
+    assert row_counts(Path(initialized_settings.database_path)) == counts
+    with sqlite3.connect(initialized_settings.database_path) as db:
+        assert db.execute(
+            "SELECT operation FROM personal_correction_entries ORDER BY rowid"
+        ).fetchall() == [("addition",), ("removal",), ("replacement",)]
+
+
+@pytest.mark.parametrize(
+    "before,after,operation,before_span,after_span",
+    [
+        ("send  parcel!", "send  blue parcel!", "addition", (6, 6), (6, 11)),
+        ("blue—parcel", "parcel", "removal", (0, 5), (0, 0)),
+        ("parcel", "parcel,\u00a0now!", "addition", (6, 6), (6, 12)),
+        ("𐐀 cafe\u0301!", "𐐀 bright cafe\u0301!", "addition", (2, 2), (2, 9)),
+        ("red,\u00a0 bird!", "blue;\u00a0bird!", "replacement", (0, 6), (0, 6)),
+        ("𐐀" * 198, "𐐀" * 198 + " b", "addition", (198, 198), (198, 200)),
+    ],
+)
+def test_exact_character_reconstruction_preserves_separators_and_unicode(
+    initialized_settings, before, after, operation, before_span, after_span
+):
+    client, _ = client_and_payload(initialized_settings)
+    response = client.post(
+        "/api/personal-corrections/candidates",
+        json=anchored_review(
+            before,
+            after,
+            expansions=[
+                {
+                    "queue_position": 1,
+                    "source_start": 0,
+                    "source_end": len(before),
+                }
+            ],
+        ),
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    (candidate,) = result["candidates"]
+    assert candidate["saveable"] is True, candidate["explanation"]
+    mapping = candidate["mapping"]
+    assert mapping["operation"] == operation
+    assert mapping["reusable_before_text"] == before
+    assert mapping["reusable_intended_text"] == after
+    assert mapping["before_change_span"] == {"start": before_span[0], "end": before_span[1]}
+    assert mapping["after_change_span"] == {"start": after_span[0], "end": after_span[1]}
+    assert before[: before_span[0]] + after[slice(*after_span)] + before[before_span[1] :] == after
+    saved = client.post(
+        "/api/personal-corrections/episodes", json=approve_candidates(result, [mapping])
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["approval"]["mappings"][0]["reusable_intended_text"] == after
+
+
+def test_empty_intended_requires_explicit_anchor_in_frozen_original(initialized_settings):
+    client, _ = client_and_payload(initialized_settings)
+    request = original_candidates(
+        original_text="🧭 old box. send old parcel",
+        before_text="old ",
+        after_text="",
+        selection_start=16,
+        selection_end=20,
+    )
+    result = client.post("/api/personal-corrections/candidates", json=request).json()
+    assert result["candidates"][0]["operation"] == "removal"
+    assert result["candidates"][0]["saveable"] is False
+    request["expansions"] = [{"queue_position": 1, "source_start": 11, "source_end": 20}]
+    result = client.post("/api/personal-corrections/candidates", json=request).json()
+    (candidate,) = result["candidates"]
+    assert candidate["expanded_beyond_selection"] is True
+    assert candidate["expanded_source_range"] == {"start": 11, "end": 20}
+    mapping = candidate["mapping"]
+    assert mapping["reusable_before_text"] == "send old "
+    assert mapping["reusable_intended_text"] == "send "
+    assert mapping["source_start"] == 11
+    saved = client.post(
+        "/api/personal-corrections/episodes", json=approve_candidates(result, [mapping])
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["approval"]["selection_start"] == 16
+    # An earlier identical occurrence is not a fallback for an invalid expansion.
+    request["expansions"][0].update(source_start=2, source_end=6)
+    (candidate,) = client.post("/api/personal-corrections/candidates", json=request).json()[
+        "candidates"
+    ]
+    assert candidate["saveable"] is False
+    assert "frozen source" in candidate["explanation"]
+
+
+@pytest.mark.parametrize("source_kind", ["original_selection", "manual_prepared"])
+def test_expansion_applies_only_selected_repair_and_cannot_cross_its_neighbor(
+    initialized_settings, source_kind
+):
+    client, _ = client_and_payload(initialized_settings)
+    request = anchored_review(
+        "send old parcel now umber",
+        "send parcel now amber",
+        source_kind=source_kind,
+        expansions=[{"queue_position": 1, "source_start": 0, "source_end": 20}],
+    )
+    result = client.post("/api/personal-corrections/candidates", json=request).json()
+    removal, replacement_candidate = result["candidates"]
+    assert removal["mapping"]["reusable_before_text"] == "send old parcel now "
+    assert removal["mapping"]["reusable_intended_text"] == "send parcel now "
+    assert replacement_candidate["mapping"]["reusable_before_text"] == "umber"
+    assert replacement_candidate["mapping"]["reusable_intended_text"] == "amber"
+    # Attempt to expand the second mapping through the first (unselected) repair.
+    request["expansions"] = [{"queue_position": 2, "source_start": 5, "source_end": 25}]
+    result = client.post("/api/personal-corrections/candidates", json=request).json()
+    assert result["candidates"][1]["mapping"] is None
+    assert "another change" in result["candidates"][1]["explanation"]
+
+
+@pytest.mark.parametrize("positions", [(2,), (1, 1), (0,)])
+def test_invalid_expansion_identity_is_private_and_writes_nothing(initialized_settings, positions):
+    client, _ = client_and_payload(initialized_settings)
+    counts = row_counts(Path(initialized_settings.database_path))
+    response = client.post(
+        "/api/personal-corrections/candidates",
+        json=anchored_review(
+            "private parcel",
+            "private blue parcel",
+            expansions=[
+                {"queue_position": position, "source_start": 0, "source_end": 14}
+                for position in positions
+            ],
+        ),
+    )
+    assert response.status_code == 422, response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert "private" not in response.text
+    assert row_counts(Path(initialized_settings.database_path)) == counts
+
+
+@pytest.mark.parametrize(
+    "before,after,expansion,explanation",
+    [
+        ("go go", "go", (0, 5), "ambiguous"),
+        ("a b", "a b a b", (0, 3), "ambiguous"),
+        ("a b", "b a", (0, 3), "ambiguous"),
+        ("send old parcel now umber", "send parcel now amber", (0, 25), "another change"),
+        ("send old parcel", "send parcel", (1, 9), "complete lexical token"),
+        ("send old parcel", "send parcel", (5, 9), "unchanged anchor"),
+        ("parcel", "blue parcel", (0, 7), "frozen source"),
+        ("parcel", "blue parcel", (4, 2), "frozen source"),
+        ("a" * 199 + " b", "a" * 199 + " blue b", (0, 201), "200 code points"),
+        ("send,parcel", "send blue parcel", (0, 11), "exact separators"),
+        ("send, parcel now", "send; parcel now blue", (0, 17), "frozen source"),
+        ("send, parcel now", "send; parcel now blue", (0, 16), "another change"),
+    ],
+)
+def test_unsafe_candidates_remain_visible_but_unsaveable(
+    initialized_settings, before, after, expansion, explanation
+):
+    client, _ = client_and_payload(initialized_settings)
+    counts = row_counts(Path(initialized_settings.database_path))
+    response = client.post(
+        "/api/personal-corrections/candidates",
+        json=anchored_review(
+            before,
+            after,
+            expansions=[
+                {
+                    "queue_position": 1,
+                    "source_start": expansion[0],
+                    "source_end": expansion[1],
+                }
+            ],
+        ),
+    )
+    assert response.status_code == 200, response.text
+    candidate = response.json()["candidates"][0]
+    assert candidate["saveable"] is False
+    assert candidate["mapping"] is None
+    assert explanation in candidate["explanation"]
+    assert row_counts(Path(initialized_settings.database_path)) == counts
+
+
+@pytest.mark.parametrize(
+    "bad_mapping",
+    [
+        ("addition", "parcel", "blue parcel", (0, 0), (0, 4)),  # missing separator
+        ("replacement", "parcel", "blue parcel", (0, 6), (0, 11)),  # relabeled addition
+        ("addition", "parcel", "blue parcel", (0, 6), (0, 11)),  # nonempty before change
+        ("removal", "blue parcel", "parcel", (0, 5), (0, 6)),  # nonempty after change
+        ("removal", "blue", "", (0, 4), (0, 0)),  # empty reusable intended
+        ("addition", "", "blue", (0, 0), (0, 4)),  # empty trigger
+        ("removal", "go go", "go", (0, 3), (0, 0)),  # ambiguous despite exact spans
+        ("addition", "parcel!", "parcel? blue", (7, 7), (7, 12)),  # changed prefix
+        ("addition", "red box", "red blue parcel", (4, 4), (4, 9)),  # extra repair
+        ("removal", "blue!", "!", (0, 4), (0, 0)),  # punctuation is not an anchor
+        ("addition", "parcel", "parcel " + "b" * 200, (6, 6), (6, 207)),
+    ],
+)
+def test_invalid_direct_mapping_rejects_entire_mixed_batch(initialized_settings, bad_mapping):
+    client, payload = client_and_payload(initialized_settings)
+    operation, before, after, b, a = bad_mapping
+    payload.update(
+        selection_start=0,
+        selection_end=1000,
+        mappings=[
+            replacement(source_start=0),
+            {
+                "operation": operation,
+                "reusable_before_text": before,
+                "reusable_intended_text": after,
+                "before_change_span": {"start": b[0], "end": b[1]},
+                "after_change_span": {"start": a[0], "end": a[1]},
+                "source_start": 30,
+                "source_end": 30 + len(before),
+            },
+        ],
+    )
+    counts = row_counts(Path(initialized_settings.database_path))
+    response = client.post("/api/personal-corrections/episodes", json=payload)
+    assert response.status_code == 422, response.text
+    assert response.headers["cache-control"] == "no-store"
+    if before:
+        assert before not in response.text
+    assert row_counts(Path(initialized_settings.database_path)) == counts
+
+
+def test_http_and_store_revalidation_share_budget_and_fail_before_writes(initialized_settings):
+    client, payload = client_and_payload(initialized_settings)
+    with comparison_work() as budget:
+        budget.cells = 2_097_149  # HTTP's two cells fit; store's reverse pass does not.
+        response = client.post("/api/personal-corrections/episodes", json=payload)
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": {"code": "comparison_limit"}}
+        assert budget.cells == 2_097_152
+    assert not any(row_counts(Path(initialized_settings.database_path)).values())
+    assert client.post("/api/personal-corrections/episodes", json=payload).status_code == 201
+
+
+def test_direct_batch_cannot_touch_another_zero_width_change(initialized_settings):
+    client, payload = client_and_payload(initialized_settings)
+    payload.update(
+        selection_start=0,
+        selection_end=6,
+        mappings=[
+            {
+                "operation": "addition",
+                "reusable_before_text": "parcel",
+                "reusable_intended_text": "blue parcel",
+                "before_change_span": {"start": 0, "end": 0},
+                "after_change_span": {"start": 0, "end": 5},
+                "source_start": 0,
+                "source_end": 6,
+            },
+            replacement("parcel", "box", source_start=0),
+        ],
+    )
+    assert client.post("/api/personal-corrections/episodes", json=payload).status_code == 422
+    assert not any(row_counts(Path(initialized_settings.database_path)).values())

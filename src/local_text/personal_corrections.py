@@ -11,7 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 
-from local_text.cleanup import lexical_repairs
+from local_text.cleanup import _lexical_tokens
+from local_text.correction_alignment import (
+    EVIDENCE_LIMIT,
+    comparison_work,
+    correction_alignment,
+)
 from local_text.database import ApplicationDatabase
 from local_text.models import (
     PersonalCorrectionAlias,
@@ -49,10 +54,38 @@ class ApprovalSpan(BaseModel):
     end: int = Field(ge=0, le=200)
 
 
-class ReviewedReplacement(BaseModel):
+class CandidateExpansion(BaseModel):
+    """Explicit range in frozen Original or starting Prepared, in code points."""
+
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    operation: Literal["replacement"]
+    queue_position: int = Field(ge=1)
+    source_start: int = Field(ge=0, le=100_000)
+    source_end: int = Field(ge=0, le=100_000)
+
+
+def _ambiguous_edit(original, intended, edit) -> bool:
+    """Can this lexical edit slide into an adjacent equal range?"""
+    _, i1, i2, j1, j2 = edit
+    return (
+        i1 > 0
+        and j1 > 0
+        and i2 > 0
+        and j2 > 0
+        and original[i2 - 1].canonical == intended[j2 - 1].canonical
+    ) or (
+        i2 < len(original)
+        and j2 < len(intended)
+        and i1 < len(original)
+        and j1 < len(intended)
+        and original[i1].canonical == intended[j1].canonical
+    )
+
+
+class ReviewedMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    operation: Literal["replacement", "addition", "removal"]
     reusable_before_text: str
     reusable_intended_text: str
     before_change_span: ApprovalSpan
@@ -61,27 +94,52 @@ class ReviewedReplacement(BaseModel):
     source_end: int | None = Field(default=None, ge=0, le=100_000)
 
     @model_validator(mode="after")
-    def validate_replacement(self):
+    def validate_mapping(self):
         before = _validated_text(self.reusable_before_text, maximum=200, field="before phrase")
         after = _validated_text(self.reusable_intended_text, maximum=200, field="intended phrase")
-        repairs = lexical_repairs(before, after)
-        if self.operation != "replacement" or len(repairs) != 1:
-            raise ValueError("one replacement is required")
+        original, intended, edits, repairs, reverse = correction_alignment(before, after)
+        if len(repairs) != 1 or repairs[0].operation != self.operation:
+            raise ValueError("one corresponding lexical change is required")
         repair = repairs[0]
         b, a = self.before_change_span, self.after_change_span
         if (
-            repair.operation != "replacement"
-            or not 0 <= b.start < b.end <= len(before)
-            or not 0 <= a.start < a.end <= len(after)
-            or b.start > repair.original_span.start
-            or b.end < repair.original_span.end
-            or a.start > repair.prepared_span.start
-            or a.end < repair.prepared_span.end
+            not 0 <= b.start <= b.end <= len(before)
+            or not 0 <= a.start <= a.end <= len(after)
+            or (b.start == b.end) != (self.operation == "addition")
+            or (a.start == a.end) != (self.operation == "removal")
+            or (
+                self.operation != "addition"
+                and (b.start > repair.original_span.start or b.end < repair.original_span.end)
+            )
+            or (
+                self.operation != "removal"
+                and (a.start > repair.prepared_span.start or a.end < repair.prepared_span.end)
+            )
             or before[: b.start] != after[: a.start]
             or before[b.end :] != after[a.end :]
             or before[: b.start] + after[a.start : a.end] + before[b.end :] != after
         ):
-            raise ValueError("invalid replacement spans")
+            raise ValueError("invalid change spans or reconstruction")
+        edit = edits[0]
+        if edit not in reverse or _ambiguous_edit(original, intended, edit):
+            raise ValueError("ambiguous repair location")
+        _, i1, i2, j1, j2 = edit
+        if self.operation != "replacement" and not any(
+            token.text == other.text
+            and (
+                (token.end <= b.start and other.end <= a.start)
+                or (token.start >= b.end and other.start >= a.end)
+            )
+            for token, other in (
+                ([(original[i1 - 1], intended[j1 - 1])] if i1 and j1 else [])
+                + (
+                    [(original[i2], intended[j2])]
+                    if i2 < len(original) and j2 < len(intended)
+                    else []
+                )
+            )
+        ):
+            raise ValueError("a complete unchanged adjacent lexical anchor is required")
         if (self.source_start is None) != (self.source_end is None):
             raise ValueError("incomplete source range")
         if self.source_start is not None and self.source_end - self.source_start != len(before):
@@ -109,10 +167,16 @@ class ReviewedApproval(BaseModel):
     prepared_id: str | None = None
     prepared_generation: int | None = Field(default=None, ge=0, le=2**63 - 1)
     confirmation_id: str | None = None
-    mappings: tuple[ReviewedReplacement, ...] = Field(min_length=1, max_length=20, strict=False)
+    mappings: tuple[ReviewedMapping, ...] = Field(min_length=1, max_length=20, strict=False)
     applicability_context: str | None = None
     observed_sentence: str | None = None
     intended_sentence: str | None = None
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def bounded_validation(cls, value, handler):
+        with comparison_work():
+            return handler(value)
 
     @model_validator(mode="after")
     def validate_approval(self):
@@ -141,12 +205,27 @@ class ReviewedApproval(BaseModel):
                 if (
                     mapping.source_start is None
                     or mapping.source_end is None
-                    or mapping.source_start < previous_end
-                    or mapping.source_start < self.selection_start
-                    or mapping.source_end > self.selection_end
+                    or mapping.source_start + mapping.before_change_span.start < previous_end
+                    or (
+                        mapping.source_start + mapping.before_change_span.start
+                        < self.selection_start
+                    )
+                    or mapping.source_start + mapping.before_change_span.end > self.selection_end
                 ):
                     raise ValueError("invalid ordered Original source ranges")
-                previous_end = mapping.source_end
+                previous_end = mapping.source_start + mapping.before_change_span.end
+            for mapping in self.mappings:
+                for other in self.mappings:
+                    if other is mapping:
+                        continue
+                    start = other.source_start + other.before_change_span.start
+                    end = other.source_start + other.before_change_span.end
+                    if (
+                        mapping.source_start <= start <= mapping.source_end
+                        if start == end
+                        else mapping.source_start < end and start < mapping.source_end
+                    ):
+                        raise ValueError("expanded source crosses another selected change")
         elif self.source_kind == "manual_prepared":
             if (
                 self.selection_start is not None
@@ -171,6 +250,175 @@ class ReviewedApproval(BaseModel):
             if value is not None:
                 _bounded_optional_text(value, field=field)
         return self
+
+
+@comparison_work()
+def reviewed_candidates(
+    before: str,
+    after: str,
+    *,
+    source: str,
+    source_offset: int,
+    original_selection: bool,
+    expansions: list[CandidateExpansion],
+) -> list[dict[str, object]]:
+    """Isolate character edits between aligned tokens; never apply a neighboring repair.
+
+    Lexical spans identify words, not the separators needed to reconstruct a phrase.
+    Keep the entire intervening gap, trimming only equal characters outside changed
+    words. Source ranges always refer to the frozen before revision, not Intended.
+    """
+    if (
+        not 0 <= source_offset <= len(source)
+        or source[source_offset : source_offset + len(before)] != before
+        or len(source) > 100_000
+        or len(expansions) > EVIDENCE_LIMIT
+    ):
+        raise PersonalCorrectionError("invalid candidate source")
+    original, intended, edits, repairs, reverse_edits = correction_alignment(before, after)
+    source_tokens = {(token.start, token.end) for token in _lexical_tokens(source)}
+    full_after = source[:source_offset] + after + source[source_offset + len(before) :]
+    requested = {expansion.queue_position: expansion for expansion in expansions}
+    if len(requested) != len(expansions) or any(position > len(edits) for position in requested):
+        raise PersonalCorrectionError("invalid candidate expansion identity")
+    changes = []
+    after_ranges = []
+    for repair, (_, i1, i2, j1, j2) in zip(repairs, edits, strict=True):
+        left = original[i1 - 1].end if i1 else 0
+        right = original[i2].start if i2 < len(original) else len(before)
+        after_left = intended[j1 - 1].end if j1 else 0
+        after_right = intended[j2].start if j2 < len(intended) else len(after)
+        while (
+            left < right
+            and after_left < after_right
+            and before[left] == after[after_left]
+            and (i1 == i2 or left < repair.original_span.start)
+            and (j1 == j2 or after_left < repair.prepared_span.start)
+        ):
+            left += 1
+            after_left += 1
+        while (
+            right > left
+            and after_right > after_left
+            and before[right - 1] == after[after_right - 1]
+            and (i1 == i2 or right > repair.original_span.end)
+            and (j1 == j2 or after_right > repair.prepared_span.end)
+        ):
+            right -= 1
+            after_right -= 1
+        changes.append((left + source_offset, right + source_offset, after[after_left:after_right]))
+        after_ranges.append((after_left + source_offset, after_right + source_offset))
+
+    candidates = []
+    for repair, edit, (left, right, replacement), (target_left, target_right) in zip(
+        repairs, edits, changes, after_ranges, strict=True
+    ):
+        _, i1, i2, j1, j2 = edit
+        start, end = left, right
+        expansion = requested.get(repair.queue_position)
+        if expansion is not None:
+            start, end = expansion.source_start, expansion.source_end
+        elif repair.operation != "replacement":
+            # Use an adjacent unchanged token already inside the selection, if present.
+            # Going beyond it requires an explicit expansion into the frozen source.
+            if i1 and j1 and original[i1 - 1].text == intended[j1 - 1].text:
+                proposed_start = original[i1 - 1].start + source_offset
+                if (
+                    right - proposed_start <= 200
+                    and left - proposed_start + len(replacement) <= 200
+                    and source[proposed_start:left]
+                    == full_after[target_left - (left - proposed_start) : target_left]
+                ):
+                    start = proposed_start
+            if start == left and i2 < len(original) and j2 < len(intended):
+                if original[i2].text == intended[j2].text:
+                    end = original[i2].end + source_offset
+        explanation = None
+        mapping = None
+        reason = None
+        if edit not in reverse_edits or _ambiguous_edit(original, intended, edit):
+            explanation = "The repair location is ambiguous. Narrow the source or adjust Intended."
+            reason = "ambiguous_location"
+        elif not 0 <= start <= left <= right <= end <= len(source):
+            explanation = "The expanded range must contain this repair within the frozen source."
+        elif any(
+            position != repair.queue_position
+            and (
+                (start < other_right and other_left < end)
+                if other_left != other_right
+                else start <= other_left <= end
+            )
+            for position, (other_left, other_right, _) in enumerate(changes, start=1)
+        ):
+            explanation = "The expanded range crosses another change. Narrow the source range."
+        elif (
+            source[start:left] != full_after[target_left - (left - start) : target_left]
+            or source[right:end] != full_after[target_right : target_right + (end - right)]
+        ):
+            # Equal lexical tokens can still hide changed punctuation, case or separators.
+            explanation = "The expanded context crosses another change. Narrow the source range."
+        else:
+            reusable_before = source[start:end]
+            reusable_after = source[start:left] + replacement + source[right:end]
+            try:
+                mapping = ReviewedMapping.model_validate(
+                    {
+                        "operation": repair.operation,
+                        "reusable_before_text": reusable_before,
+                        "reusable_intended_text": reusable_after,
+                        "before_change_span": {"start": left - start, "end": right - start},
+                        "after_change_span": {
+                            "start": left - start,
+                            "end": left - start + len(replacement),
+                        },
+                        "source_start": start if original_selection else None,
+                        "source_end": end if original_selection else None,
+                    }
+                ).model_dump(mode="json")
+                if repair.operation != "replacement" and not any(
+                    (token.start + start, token.end + start) in source_tokens
+                    and (token.end <= left - start or token.start >= right - start)
+                    for token in _lexical_tokens(reusable_before)
+                ):
+                    mapping = None
+                    explanation = "The anchor must retain a complete lexical token from the source."
+            except (ValidationError, PersonalCorrectionError) as exc:
+                if isinstance(exc, ValidationError) and any(
+                    "ambiguous repair location" in error["msg"] for error in exc.errors()
+                ):
+                    reason = "ambiguous_location"
+                explanation = (
+                    "This pair needs one isolated repair, exact separators, a complete unchanged "
+                    "anchor for additions/removals, and nonempty phrases within 200 code points."
+                    " Expand within the frozen source or adjust Intended."
+                )
+        candidates.append(
+            {
+                **repair.model_dump(mode="json"),
+                "mapping": mapping,
+                "saveable": mapping is not None,
+                "explanation": explanation,
+                "reason": reason,
+                "change_source_range": {"start": left, "end": right},
+                "change_current_range": {"start": target_left, "end": target_right},
+                "expanded_source_range": {"start": start, "end": end},
+                "expanded_current_range": {
+                    "start": target_left - (left - start),
+                    "end": target_right + (end - right),
+                },
+                "expanded_beyond_selection": start < source_offset
+                or end > source_offset + len(before),
+                "identity_key": [
+                    normalize_correction_text(
+                        mapping["reusable_before_text"] if mapping else repair.original_span.text
+                    ),
+                    normalize_correction_text(
+                        mapping["reusable_intended_text"] if mapping else repair.prepared_span.text
+                    ),
+                ],
+            }
+        )
+    return candidates
 
 
 @dataclass(frozen=True)
@@ -303,7 +551,7 @@ class PersonalCorrectionStore:
                 authorization_generation=profile.authorization_generation,
             )
 
-    def approve_reviewed_replacements(self, approval: ReviewedApproval) -> dict[str, object]:
+    def approve_reviewed_mappings(self, approval: ReviewedApproval) -> dict[str, object]:
         # Revalidate even model_construct/unchecked models at the store boundary.
         try:
             approval = ReviewedApproval.model_validate(approval.model_dump())
@@ -334,7 +582,7 @@ class PersonalCorrectionStore:
                 stored = receipt["approval"]
                 historical = {field: stored[field] for field in submitted if field != "mappings"}
                 historical["mappings"] = [
-                    {field: mapping[field] for field in ReviewedReplacement.model_fields}
+                    {field: mapping[field] for field in ReviewedMapping.model_fields}
                     for mapping in stored["mappings"]
                 ]
                 if submitted != historical:
@@ -377,7 +625,7 @@ class PersonalCorrectionStore:
                 entry = session.scalar(
                     select(PersonalCorrectionEntry).where(
                         PersonalCorrectionEntry.owner_id == LOCAL_OWNER_ID,
-                        PersonalCorrectionEntry.operation == "replacement",
+                        PersonalCorrectionEntry.operation == mapping.operation,
                         PersonalCorrectionEntry.before_key == before_key,
                         PersonalCorrectionEntry.intended_key == intended_key,
                         PersonalCorrectionEntry.applicability_context == context,
@@ -387,7 +635,7 @@ class PersonalCorrectionStore:
                     entry = PersonalCorrectionEntry(
                         id=str(uuid4()),
                         owner_id=LOCAL_OWNER_ID,
-                        operation="replacement",
+                        operation=mapping.operation,
                         reusable_before_text=before,
                         before_key=before_key,
                         intended_term=intended,
@@ -427,7 +675,7 @@ class PersonalCorrectionStore:
                         owner_id=LOCAL_OWNER_ID,
                         episode_id=episode.id,
                         ordinal=ordinal,
-                        operation="replacement",
+                        operation=mapping.operation,
                         observed_text=before,
                         intended_text=intended,
                         entry_id=entry.id,
@@ -611,16 +859,20 @@ class PersonalCorrectionStore:
                     )
                 )
                 linked_mapping = session.scalar(
-                    select(PersonalCorrectionEpisodeMapping.id).where(
+                    select(PersonalCorrectionEpisodeMapping.id)
+                    .where(
                         PersonalCorrectionEpisodeMapping.owner_id == LOCAL_OWNER_ID,
                         PersonalCorrectionEpisodeMapping.entry_id == entry_id,
-                    ).limit(1)
+                    )
+                    .limit(1)
                 )
                 linked_event = session.scalar(
-                    select(PersonalCorrectionEvent.id).where(
+                    select(PersonalCorrectionEvent.id)
+                    .where(
                         PersonalCorrectionEvent.owner_id == LOCAL_OWNER_ID,
                         PersonalCorrectionEvent.entry_id == entry_id,
-                    ).limit(1)
+                    )
+                    .limit(1)
                 )
                 if existing is not None and (
                     existing.operation is not None or linked_mapping or linked_event
