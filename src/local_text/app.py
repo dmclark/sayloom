@@ -37,19 +37,20 @@ from local_text.cleanup import (
     OpenRouterAdapter,
     PreparationMode,
     SequentialCleanupProvider,
-    lexical_repairs,
     missed_repair_sentences,
 )
 from local_text.config import Profile, Settings, load_settings
+from local_text.correction_alignment import ComparisonLimit, comparison_work
 from local_text.database import ApplicationDatabase
 from local_text.personal_corrections import (
+    CandidateExpansion,
     PersonalCorrectionConflictError,
     PersonalCorrectionError,
     PersonalCorrectionNotFoundError,
     PersonalCorrectionRevisionConflictError,
     PersonalCorrectionStore,
     ReviewedApproval,
-    normalize_correction_text,
+    reviewed_candidates,
 )
 from local_text.prompt_store import PromptNotFoundError, PromptRecord, PromptStore, SeedStateError
 from local_text.state import OutgoingStateStore, OutgoingStateUpdate
@@ -339,6 +340,8 @@ class ManualCorrectionCandidateRequest(BaseModel):
     before_text: str = Field(max_length=100_000)
     after_text: str = Field(max_length=100_000)
 
+    expansions: list[CandidateExpansion] = Field(default_factory=list, max_length=64)
+
     @field_validator(
         "review_id", "passage_id", "prepared_id", "confirmation_id", check_fields=False
     )
@@ -529,6 +532,24 @@ def create_app(
     application = FastAPI(title=runtime.page_title, lifespan=lifespan)
     application.state.cleanup_service = cleanup_service or disabled_cleanup
     application.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
+
+    @application.middleware("http")
+    async def correction_comparison_budget(request: Request, call_next):
+        if request.url.path in (
+            "/api/personal-corrections/candidates",
+            "/api/personal-corrections/episodes",
+        ):
+            with comparison_work():
+                return await call_next(request)
+        return await call_next(request)
+
+    @application.exception_handler(ComparisonLimit)
+    async def comparison_limit_error(request: Request, exc: ComparisonLimit):
+        return JSONResponse(
+            status_code=422,
+            headers={"Cache-Control": "no-store"},
+            content={"detail": {"code": "comparison_limit"}},
+        )
 
     @application.exception_handler(RequestValidationError)
     async def privacy_safe_validation_error(
@@ -738,24 +759,40 @@ def create_app(
         observed_sentence, intended_sentence = missed_repair_sentences(
             request.before_text, request.after_text
         )
+        is_original = isinstance(request, OriginalCorrectionCandidateRequest)
+        comparison_status = "complete"
+        unreviewed_regions = []
+        try:
+            candidates = reviewed_candidates(
+                request.before_text,
+                request.after_text,
+                source=request.original_text if is_original else request.before_text,
+                source_offset=request.selection_start if is_original else 0,
+                original_selection=is_original,
+                expansions=request.expansions,
+            )
+            if any(candidate["reason"] == "ambiguous_location" for candidate in candidates):
+                comparison_status = (
+                    "partial" if any(c["saveable"] for c in candidates) else "ambiguous"
+                )
+                unreviewed_regions = [{"region_position": 1, "reason": "ambiguous_location"}]
+        except ComparisonLimit:
+            candidates = []
+            comparison_status = "limit"
+            unreviewed_regions = [{"region_position": 1, "reason": "comparison_limit"}]
+        except PersonalCorrectionError as exc:
+            personal_correction_failure(exc)
         return {
             **request.model_dump(
-                mode="json", exclude={"before_text", "after_text", "original_text"}
+                mode="json", exclude={"before_text", "after_text", "original_text", "expansions"}
             ),
             "application_instance_id": personal_corrections.application_instance_id,
             "expected_authorization_generation": (
                 personal_corrections.read().authorization_generation
             ),
-            "candidates": [
-                {
-                    **repair.model_dump(mode="json"),
-                    "identity_key": [
-                        normalize_correction_text(repair.original_span.text),
-                        normalize_correction_text(repair.prepared_span.text),
-                    ],
-                }
-                for repair in lexical_repairs(request.before_text, request.after_text)
-            ],
+            "candidates": candidates,
+            "comparison_status": comparison_status,
+            "unreviewed_regions": unreviewed_regions,
             "observed_sentence": observed_sentence,
             "intended_sentence": intended_sentence,
             "applicability_context": None,
@@ -798,7 +835,7 @@ def create_app(
         require_configuration(require_prompt=False)
         response.headers["Cache-Control"] = "no-store"
         try:
-            result = personal_corrections.approve_reviewed_replacements(request)
+            result = personal_corrections.approve_reviewed_mappings(request)
         except PersonalCorrectionError as exc:
             personal_correction_failure(exc)
         except SQLAlchemyError as exc:
