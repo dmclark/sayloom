@@ -443,7 +443,7 @@ def test_v2_operation_spans_and_source_ranges(v2_connection):
 def test_lossy_downgrade_refuses_before_changing_any_bytes(tmp_path, state):
     database = legacy_database(tmp_path / "downgrade.sqlite3")
     config = _alembic_config(database.url)
-    command.upgrade(config, "head")
+    command.upgrade(config, "0007_personal_corrections_v2")
     with sqlite3.connect(database.path) as c:
         profile(c)
         if state == "mapping":
@@ -457,4 +457,4 @@ def test_lossy_downgrade_refuses_before_changing_any_bytes(tmp_path, state):
     with pytest.raises(RuntimeError, match="cannot be represented losslessly"):
         command.downgrade(config, LEGACY)
     assert database.path.read_bytes() == before
-    assert database.schema_status().ready
+    assert database.schema_status().current_revision == "0007_personal_corrections_v2"

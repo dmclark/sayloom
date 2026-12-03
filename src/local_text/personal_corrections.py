@@ -575,6 +575,10 @@ class PersonalCorrectionStore:
                 )
             )
             if existing is not None:
+                if existing.correction_contract_version != "personal-correction-v2":
+                    from local_text.prepared_corrections import PreparedConflict
+
+                    raise PreparedConflict("approval_payload_changed")
                 receipt = self._reviewed_receipt(session, existing)
                 if receipt is None:
                     raise PersonalCorrectionConflictError("approval payload changed")
@@ -586,124 +590,28 @@ class PersonalCorrectionStore:
                     for mapping in stored["mappings"]
                 ]
                 if submitted != historical:
-                    raise PersonalCorrectionConflictError("approval payload changed")
+                    from local_text.prepared_corrections import PreparedConflict
+
+                    raise PreparedConflict("approval_payload_changed")
                 return receipt
-            if approval.application_instance_id != self.application_instance_id:
-                raise PersonalCorrectionConflictError("application instance changed")
-            profile = session.get(PersonalCorrectionProfile, LOCAL_OWNER_ID)
-            generation = profile.authorization_generation if profile else 0
-            if generation != approval.expected_authorization_generation:
-                raise PersonalCorrectionRevisionConflictError("authorization changed")
-            now = utc_now()
-            if profile is None:
-                profile = PersonalCorrectionProfile(
-                    owner_id=LOCAL_OWNER_ID,
-                    enabled=True,
-                    authorization_generation=0,
-                    created_at=now,
-                    updated_at=now,
-                )
-                session.add(profile)
-                session.flush()
-            fields = {
-                field: value
-                for field, value in submitted.items()
-                if field not in {"mappings", "expected_authorization_generation"}
-            }
-            episode = PersonalCorrectionEpisode(
-                id=str(uuid4()),
-                owner_id=LOCAL_OWNER_ID,
-                created_at=now,
-                authorization_generation=generation,
-                **fields,
-            )
-            session.add(episode)
-            session.flush()
-            for ordinal, mapping in enumerate(approval.mappings, start=1):
-                before, intended = mapping.reusable_before_text, mapping.reusable_intended_text
-                before_key, intended_key = map(normalize_correction_text, (before, intended))
-                entry = session.scalar(
-                    select(PersonalCorrectionEntry).where(
-                        PersonalCorrectionEntry.owner_id == LOCAL_OWNER_ID,
-                        PersonalCorrectionEntry.operation == mapping.operation,
-                        PersonalCorrectionEntry.before_key == before_key,
-                        PersonalCorrectionEntry.intended_key == intended_key,
-                        PersonalCorrectionEntry.applicability_context == context,
-                    )
-                )
-                if entry is None:
-                    entry = PersonalCorrectionEntry(
-                        id=str(uuid4()),
-                        owner_id=LOCAL_OWNER_ID,
-                        operation=mapping.operation,
-                        reusable_before_text=before,
-                        before_key=before_key,
-                        intended_term=intended,
-                        intended_key=intended_key,
-                        applicability_context=context,
-                        enabled=True,
-                        revision=1,
-                        created_at=now,
-                        updated_at=now,
-                    )
-                    session.add(entry)
-                    session.flush()
-                    alias = PersonalCorrectionAlias(
-                        id=str(uuid4()),
-                        owner_id=LOCAL_OWNER_ID,
-                        entry_id=entry.id,
-                        observed_alias=before,
-                        alias_key=before_key,
-                        created_at=now,
-                        updated_at=now,
-                    )
-                    session.add(alias)
-                    session.flush()
-                else:
-                    alias = session.scalar(
-                        select(PersonalCorrectionAlias).where(
-                            PersonalCorrectionAlias.owner_id == LOCAL_OWNER_ID,
-                            PersonalCorrectionAlias.entry_id == entry.id,
-                            PersonalCorrectionAlias.alias_key == before_key,
-                        )
-                    )
-                    if alias is None:
-                        raise PersonalCorrectionConflictError("mapping alias changed")
-                session.add(
-                    PersonalCorrectionEpisodeMapping(
-                        id=str(uuid4()),
-                        owner_id=LOCAL_OWNER_ID,
-                        episode_id=episode.id,
-                        ordinal=ordinal,
-                        operation=mapping.operation,
-                        observed_text=before,
-                        intended_text=intended,
-                        entry_id=entry.id,
-                        alias_id=alias.id,
-                        before_change_start=mapping.before_change_span.start,
-                        before_change_end=mapping.before_change_span.end,
-                        after_change_start=mapping.after_change_span.start,
-                        after_change_end=mapping.after_change_span.end,
-                        source_start=mapping.source_start,
-                        source_end=mapping.source_end,
-                    )
-                )
-                session.add(
-                    PersonalCorrectionEvent(
-                        owner_id=LOCAL_OWNER_ID,
-                        entry_id=entry.id,
-                        alias_id=alias.id,
-                        episode_id=episode.id,
-                        use_id=approval.approval_id,
-                        event_type="alias_observed",
-                        occurred_at=now,
-                    )
-                )
-            session.flush()
-            return self._reviewed_receipt(session, episode)
+            # Cutover never creates or converts a v2 approval. Pending committed UUIDs
+            # above reconcile before instance/generation checks, without any write.
+            from local_text.prepared_corrections import PreparedConflict
+
+            raise PreparedConflict("personal_correction_version_conflict")
+
+    def approve_prepared_mappings(self, approval):
+        from local_text.prepared_corrections import approve_prepared
+
+        return approve_prepared(self, approval)
+
+    def recent_approvals(self, *, limit=20, cursor=None):
+        from local_text.prepared_corrections import recent_approvals
+
+        return recent_approvals(self, limit=limit, cursor=cursor)
 
     def approval_detail(self, approval_id: str) -> dict[str, object]:
-        """Read a committed v2 approval by its client UUID, not its episode ID.
+        """Read a committed historical approval by UUID, not its episode ID.
 
         Absence only describes this database now; it cannot establish that a save
         never happened (for example, its history may have been deleted).
@@ -722,6 +630,48 @@ class PersonalCorrectionStore:
             return receipt
 
     def _reviewed_receipt(self, session, episode) -> dict[str, object] | None:
+        if episode.correction_contract_version == "personal-correction-v3":
+            from local_text.prepared_corrections import prepared_receipt
+
+            return prepared_receipt(self, session, episode)
+        if episode.correction_contract_version == "personal-correction-v1":
+            mappings = session.scalars(
+                select(PersonalCorrectionEpisodeMapping)
+                .where(
+                    PersonalCorrectionEpisodeMapping.owner_id == LOCAL_OWNER_ID,
+                    PersonalCorrectionEpisodeMapping.episode_id == episode.id,
+                )
+                .order_by(PersonalCorrectionEpisodeMapping.ordinal)
+            ).all()
+            return {
+                "receipt_version": "personal-correction-receipt-v1",
+                "approval": {
+                    **{
+                        key: getattr(episode, key)
+                        for key in (
+                            "id",
+                            "approval_id",
+                            "correction_contract_version",
+                            "source_mode",
+                            "prompt_version_id",
+                            "observed_sentence",
+                            "intended_sentence",
+                        )
+                    },
+                    "created_at": _utc(episode.created_at),
+                    "mappings": [
+                        {
+                            "ordinal": m.ordinal,
+                            "operation": m.operation,
+                            "reusable_before_text": m.observed_text,
+                            "reusable_intended_text": m.intended_text,
+                            "entry_id": m.entry_id,
+                            "alias_id": m.alias_id,
+                        }
+                        for m in mappings
+                    ],
+                },
+            }
         if episode.correction_contract_version != "personal-correction-v2":
             return None
         mappings = session.scalars(

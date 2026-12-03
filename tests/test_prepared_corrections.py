@@ -1,0 +1,1218 @@
+"""Synthetic intended-text recovery mechanics, not owner repairs or efficacy evidence.
+
+Correctly spelled color substitutions and anchored additions/removals exercise
+intended wording recovery; style-only and unchanged controls must not authorize saves.
+"""
+
+import asyncio
+import copy
+import json
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from threading import Barrier
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
+
+from local_text.app import create_app
+from local_text.correction_alignment import ComparisonLimit, comparison_work
+from local_text.database import ApplicationDatabase
+from local_text.personal_corrections import PersonalCorrectionStore
+from local_text.prepared_corrections import (
+    ENVELOPE_LIMIT,
+    WIRE_LIMIT,
+    PreparedApproval,
+    PreparedCandidateRequest,
+    PreparedConflict,
+    check_envelope,
+)
+
+PATH = "/api/personal-corrections/episodes"
+CANDIDATES = "/api/personal-corrections/candidates"
+
+
+def binding(**changes):
+    return dict(
+        review_id=str(uuid4()),
+        passage_id=str(uuid4()),
+        original_revision=2,
+        prepared_id=str(uuid4()),
+        prepared_generation=3,
+        prepared_revision=4,
+        base_kind="generated",
+        **changes,
+    )
+
+
+def occurrence(start=0, *, before="umber", after="amber", **changes):
+    return {
+        "occurrence_id": str(uuid4()),
+        "source_layer": "original",
+        "source_revision": 2,
+        "source_range": {"start": start, "end": start + len(before)},
+        "current_range": {"start": start, "end": start + len(after)},
+        "provenance": "generated",
+        "intent": "recognition",
+        **changes,
+    }
+
+
+def mapping(before="umber", after="amber", *, start=0, **changes):
+    return {
+        "operation": "replacement",
+        "reusable_before_text": before,
+        "reusable_intended_text": after,
+        "before_change_span": {"start": 0, "end": len(before)},
+        "after_change_span": {"start": 0, "end": len(after)},
+        "occurrences": [occurrence(start, before=before, after=after)],
+        **changes,
+    }
+
+
+def approval(instance, **changes):
+    return {
+        "approval_id": str(uuid4()),
+        "correction_contract_version": "personal-correction-v3",
+        "source_mode": "user_confirmed",
+        "application_instance_id": instance,
+        "expected_authorization_generation": 0,
+        "binding": binding(),
+        "original_text": "umber",
+        "mappings": [mapping()],
+        **changes,
+    }
+
+
+def candidates(**changes):
+    return {
+        "correction_contract_version": "personal-correction-v3",
+        "binding": binding(),
+        "original_text": "umber",
+        "starting_prepared_text": "amber",
+        "current_prepared_text": "amber",
+        "regions": [
+            {
+                "source_layer": "original",
+                "source_revision": 2,
+                "source_range": {"start": 0, "end": 5},
+                "current_range": {"start": 0, "end": 5},
+            }
+        ],
+        "occurrences": [occurrence()],
+        **changes,
+    }
+
+
+@pytest.fixture
+def client(initialized_settings):
+    return TestClient(create_app(initialized_settings))
+
+
+@pytest.fixture
+def store(initialized_settings):
+    return PersonalCorrectionStore(ApplicationDatabase(initialized_settings.database_path))
+
+
+def client_approval(client, **changes):
+    return approval(
+        client.get("/api/personal-corrections").json()["application_instance_id"], **changes
+    )
+
+
+def save(store, payload):
+    return store.approve_prepared_mappings(PreparedApproval.model_validate(payload))
+
+
+def snapshot(path):
+    with sqlite3.connect(path) as connection:
+        return list(connection.iterdump())
+
+
+def replacement(saved, *, enabled=True):
+    m = saved["approval"]["mappings"][0]
+    return {
+        "replace_entry_id": m["entry_id"],
+        "expected_entry_revision": m["saved_entry_revision"],
+        "confirmed_old": {
+            **{
+                key: m[key]
+                for key in (
+                    "operation",
+                    "reusable_before_text",
+                    "reusable_intended_text",
+                    "applicability_context",
+                )
+            },
+            "enabled": enabled,
+        },
+    }
+
+
+def test_http_exact_snapshot_receipt_and_historical_retry(client, initialized_settings):
+    original = " \t🧭\r\n  umber\nCafe\u0301\u00a0 "
+    payload = client_approval(client, original_text=original, mappings=[mapping(start=7)])
+    saved = client.post(PATH, json=payload)
+    assert saved.status_code == 201, saved.text
+    historical = saved.json()["approval"]
+    assert historical["original_text"] == original
+    assert historical["mappings"][0]["saved_entry_revision"] == 1
+    assert saved.json()["receipt_version"] == "personal-correction-receipt-v3"
+    # Restart changes instance only. An exact UUID resolves before that precondition.
+    other = TestClient(create_app(initialized_settings))
+    with sqlite3.connect(initialized_settings.database_path) as db:
+        db.execute("UPDATE personal_correction_profiles SET enabled=0, authorization_generation=9")
+        db.execute("UPDATE personal_correction_entries SET enabled=0, revision=8")
+    before = snapshot(initialized_settings.database_path)
+    retry = other.post(
+        PATH,
+        content=json.dumps(payload, sort_keys=True),
+        headers={"Content-Type": "application/json"},
+    )
+    assert retry.status_code == 200
+    assert retry.json()["approval"] == historical
+    assert retry.json()["profile"] == {"enabled": False, "authorization_generation": 9}
+    assert retry.json()["corrections"][0]["enabled"] is False
+    assert other.get(PATH + "/" + payload["approval_id"]).json() == retry.json()
+    assert snapshot(initialized_settings.database_path) == before
+    assert retry.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("field", ["original", "binding", "restriction", "provenance", "order"])
+def test_changed_uuid_is_not_a_retry(client, initialized_settings, field):
+    payload = client_approval(
+        client,
+        original_text="umber umber",
+        mappings=[
+            mapping(
+                occurrences=[occurrence(0), occurrence(6)],
+            )
+        ],
+    )
+    assert client.post(PATH, json=payload).status_code == 201
+    changed = copy.deepcopy(payload)
+    if field == "original":
+        changed["original_text"] += " "
+    elif field == "binding":
+        changed["binding"]["passage_id"] = str(uuid4())
+    elif field == "restriction":
+        changed["mappings"][0]["applicability_context"] = "Only parcels"
+    elif field == "provenance":
+        changed["mappings"][0]["occurrences"][0]["generation_request_id"] = str(uuid4())
+    else:
+        changed["mappings"][0]["occurrences"].reverse()
+    before = snapshot(initialized_settings.database_path)
+    response = client.post(PATH, json=changed)
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "approval_payload_changed"
+    assert snapshot(initialized_settings.database_path) == before
+
+
+def test_named_replacement_preserves_alias_history_and_disablement(store):
+    first = approval(store.application_instance_id)
+    saved, _ = save(store, first)
+    with store.database.session_factory.begin() as session:
+        session.execute(text("UPDATE personal_correction_entries SET enabled=0"))
+    store.set_profile_enabled(False, expected_authorization_generation=0)
+    proposed = approval(
+        store.application_instance_id,
+        expected_authorization_generation=1,
+        mappings=[mapping(after="ochre", replacement=replacement(saved, enabled=False))],
+    )
+    revised, created = save(store, proposed)
+    assert created
+    old, new = saved["approval"]["mappings"][0], revised["approval"]["mappings"][0]
+    assert (new["entry_id"], new["alias_id"]) == (old["entry_id"], old["alias_id"])
+    assert new["saved_entry_revision"] == 2
+    assert revised["profile"] == {"enabled": False, "authorization_generation": 2}
+    assert revised["corrections"][0]["enabled"] is False
+    assert revised["corrections"][0]["aliases"][0]["observed_alias"] == "umber"
+    assert store.approval_detail(first["approval_id"])["approval"] == saved["approval"]
+    assert save(store, proposed)[0]["approval"] == revised["approval"]
+    changed = copy.deepcopy(proposed)
+    changed["mappings"][0]["replacement"]["confirmed_old"]["enabled"] = True
+    with pytest.raises(PreparedConflict, match="approval_payload_changed"):
+        save(store, changed)
+
+
+@pytest.mark.parametrize(
+    "conflict", ["stale", "old", "collision", "disabled_collision", "duplicate", "missing"]
+)
+def test_replacement_conflict_rolls_back_whole_mixed_batch(store, conflict):
+    saved, _ = save(store, approval(store.application_instance_id))
+    replace = replacement(saved)
+    if conflict == "stale":
+        replace["expected_entry_revision"] = 2
+    elif conflict == "old":
+        replace["confirmed_old"]["enabled"] = False
+    elif conflict == "missing":
+        replace["replace_entry_id"] = str(uuid4())
+    if conflict in ("collision", "disabled_collision"):
+        collision, _ = save(
+            store, approval(store.application_instance_id, mappings=[mapping(after="ochre")])
+        )
+        if conflict == "disabled_collision":
+            with sqlite3.connect(store.database.path) as db:
+                db.execute(
+                    "UPDATE personal_correction_entries SET enabled=0 WHERE id=?",
+                    (collision["approval"]["mappings"][0]["entry_id"],),
+                )
+    mappings = [mapping(after="ochre", replacement=replace), mapping("boot", "boat", start=6)]
+    if conflict == "duplicate":
+        mappings[1]["replacement"] = copy.deepcopy(replace)
+    payload = approval(store.application_instance_id, original_text="umber boot", mappings=mappings)
+    before = snapshot(store.database.path)
+    with pytest.raises((PreparedConflict, ValidationError), match="replacement_conflict"):
+        save(store, payload)
+    assert snapshot(store.database.path) == before
+
+
+def test_multi_alias_target_is_refused_without_deleting_aliases_or_history(store):
+    saved, _ = save(store, approval(store.application_instance_id))
+    with sqlite3.connect(store.database.path) as db:
+        db.execute(
+            "INSERT INTO personal_correction_aliases "
+            "SELECT ?, owner_id, entry_id, 'other wording', 'other wording', "
+            "created_at, updated_at "
+            "FROM personal_correction_aliases",
+            (str(uuid4()),),
+        )
+    before = snapshot(store.database.path)
+    with pytest.raises(PreparedConflict, match="replacement_conflict"):
+        save(
+            store,
+            approval(
+                store.application_instance_id,
+                mappings=[mapping(after="ochre", replacement=replacement(saved))],
+            ),
+        )
+    assert snapshot(store.database.path) == before
+
+
+def test_deleted_uuid_cannot_replay_as_fresh_save_with_retained_generation(store):
+    saved, _ = save(store, approval(store.application_instance_id))
+    payload = approval(
+        store.application_instance_id,
+        mappings=[mapping(after="ochre", replacement=replacement(saved))],
+    )
+    save(store, payload)
+    with sqlite3.connect(store.database.path) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute(
+            "DELETE FROM personal_correction_episodes WHERE approval_id=?",
+            (payload["approval_id"],),
+        )
+    before = snapshot(store.database.path)
+    with pytest.raises(PreparedConflict, match="authorization_changed"):
+        save(store, payload)
+    assert snapshot(store.database.path) == before
+
+
+def test_http_storage_failure_is_private_unknown_and_atomic(
+    client, initialized_settings, monkeypatch
+):
+    payload = client_approval(client)
+    before = snapshot(initialized_settings.database_path)
+
+    def unavailable(*args, **kwargs):
+        raise OperationalError("private database detail", {"original_text": "umber"}, None)
+
+    monkeypatch.setattr(PersonalCorrectionStore, "approve_prepared_mappings", unavailable)
+    response = client.post(PATH, json=payload)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "personal_correction_save_unavailable"
+    assert "unknown" in response.json()["detail"]["message"]
+    assert "private" not in response.text and "umber" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert snapshot(initialized_settings.database_path) == before
+
+
+def test_http_candidate_profile_failure_is_private_and_no_store(
+    client, initialized_settings, monkeypatch
+):
+    before = snapshot(initialized_settings.database_path)
+
+    def unavailable(*args, **kwargs):
+        raise OperationalError("private database detail", {"original_text": "umber"}, None)
+
+    monkeypatch.setattr(PersonalCorrectionStore, "read", unavailable)
+    with TestClient(client.app, raise_server_exceptions=False) as failing_client:
+        response = failing_client.post(CANDIDATES, json=candidates())
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "personal_correction_approval_unavailable"}}
+    assert response.headers["cache-control"] == "no-store"
+    assert "private" not in response.text and "umber" not in response.text
+    assert snapshot(initialized_settings.database_path) == before
+
+
+@pytest.mark.parametrize("point", ["snapshot", "first_replacement"])
+def test_injected_failure_rolls_back_original_replacements_and_events(store, point):
+    one, _ = save(store, approval(store.application_instance_id))
+    two, _ = save(
+        store,
+        approval(
+            store.application_instance_id, original_text="boot", mappings=[mapping("boot", "boat")]
+        ),
+    )
+    payload = approval(
+        store.application_instance_id,
+        original_text="umber boot",
+        mappings=[
+            mapping(after="ochre", replacement=replacement(one)),
+            mapping("boot", "coat", start=6, replacement=replacement(two)),
+        ],
+    )
+    before = snapshot(store.database.path)
+
+    def fail(connection, cursor, statement, parameters, context, many):
+        if point == "snapshot" and statement.startswith("INSERT INTO personal_correction_episodes"):
+            raise OperationalError("synthetic private failure", {}, None)
+        if point == "first_replacement" and statement.startswith(
+            "INSERT INTO personal_correction_episode_mappings"
+        ):
+            raise OperationalError("synthetic private failure", {}, None)
+
+    event.listen(store.database.engine, "after_cursor_execute", fail)
+    try:
+        with pytest.raises(OperationalError):
+            save(store, payload)
+    finally:
+        event.remove(store.database.engine, "after_cursor_execute", fail)
+    assert snapshot(store.database.path) == before
+
+
+def test_concurrent_replacement_has_one_winner(store):
+    saved, _ = save(store, approval(store.application_instance_id))
+    payloads = [
+        approval(
+            store.application_instance_id,
+            mappings=[
+                mapping(
+                    after=after,
+                    replacement=replacement(saved),
+                )
+            ],
+        )
+        for after in ("ochre", "ivory")
+    ]
+    barrier = Barrier(2)
+
+    def run(payload):
+        barrier.wait(timeout=10)
+        try:
+            return save(store, payload)[1]
+        except PreparedConflict as exc:
+            return exc.code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(run, payloads))
+    assert sorted(map(str, results)) == ["True", "authorization_changed"]
+    assert len(store.recent_approvals()["episodes"]) == 2
+    assert store.read().authorization_generation == 1
+
+
+def test_candidate_is_provider_free_volatile_and_not_authority(client, store, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("provider or prompt access")
+
+    monkeypatch.setattr("local_text.app.PromptStore.active", forbidden)
+    monkeypatch.setattr("local_text.app.CleanupService.clean", forbidden)
+    before = snapshot(store.database.path)
+    request = candidates()
+    response = client.post(CANDIDATES, json=request)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["binding"] == request["binding"]
+    assert result["comparison_status"] == "complete"
+    assert result["candidates"][0]["mapping"]["reusable_intended_text"] == "amber"
+    assert snapshot(store.database.path) == before
+    assert not {"original_text", "starting_prepared_text", "current_prepared_text"} & result.keys()
+    for intent in ("style_only", "unresolved"):
+        request["occurrences"][0]["intent"] = intent
+        assert not client.post(CANDIDATES, json=request).json()["candidates"][0]["saveable"]
+    payload = client_approval(client)
+    payload["mappings"][0]["after_change_span"]["end"] = 2
+    assert client.post(PATH, json=payload).status_code == 422
+    assert snapshot(store.database.path) == before
+
+
+@pytest.mark.parametrize("count", [64, 65])
+def test_exact_grouping_occurrence_limit_and_order(client, count):
+    payload = client_approval(
+        client,
+        original_text=" ".join(["umber"] * count),
+        mappings=[
+            mapping(
+                occurrences=[occurrence(i * 6) for i in range(count)],
+            )
+        ],
+    )
+    response = client.post(PATH, json=payload)
+    assert response.status_code == (201 if count == 64 else 422), response.text
+    if count == 64:
+        assert [
+            o["occurrence_id"] for o in response.json()["approval"]["mappings"][0]["occurrences"]
+        ] == [o["occurrence_id"] for o in payload["mappings"][0]["occurrences"]]
+
+
+@pytest.mark.parametrize("length", [100_000, 100_001])
+def test_original_unicode_boundary(client, length):
+    payload = client_approval(client, original_text="umber" + "🧭" * (length - 5))
+    response = client.post(PATH, json=payload)
+    assert response.status_code == (201 if length == 100_000 else 422)
+    if response.status_code == 201:
+        assert response.json()["approval"]["original_text"] == payload["original_text"]
+
+
+@pytest.mark.parametrize("route", [PATH, CANDIDATES])
+@pytest.mark.parametrize("headers", [{}, {"Content-Length": "1"}, {"Transfer-Encoding": "chunked"}])
+def test_actual_wire_limit_before_parsing(client, route, headers):
+    headers = {"Content-Type": "application/json", **headers}
+    body = b"{" + b" " * (WIRE_LIMIT - 2) + b"}"
+    # At cap is parseable but invalid schema; one beyond is transport 413, not parser 422.
+    assert (
+        client.post(route, content=iter([body[:10], body[10:]]), headers=headers).status_code == 422
+    )
+    response = client.post(route, content=iter([body, b" "]), headers=headers)
+    assert response.status_code == 413
+    assert response.json() == {"detail": {"code": "request_too_large"}}
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_maximum_escaped_astral_transport(client):
+    text = "🧭" * 100_000
+    payload = candidates(
+        original_text=text,
+        starting_prepared_text=text,
+        current_prepared_text=text,
+        regions=[],
+        occurrences=[],
+    )
+    body = json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode()
+    assert 3_600_000 < len(body) < 4_124_288 < WIRE_LIMIT
+    response = client.post(
+        CANDIDATES,
+        content=iter([body[:1_234_567], body[1_234_567:]]),
+        headers={"Content-Type": "application/json", "Content-Length": "1"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["comparison_status"] == "complete"
+    assert response.json()["candidates"] == []
+
+
+@pytest.mark.parametrize(
+    "body,headers",
+    [
+        (b'{"private":1,"private":2}', {}),
+        (b'{"private":{"duplicate":1,"duplicate":2}}', {}),
+        (b'{"private":NaN}', {}),
+        (b'{"private":"\xff"}', {}),
+        (b"{}", {"Content-Encoding": "gzip"}),
+        (b"{}", {"Content-Type": "text/plain"}),
+    ],
+)
+def test_invalid_transport_is_private(client, body, headers):
+    response = client.post(
+        PATH, content=body, headers={"Content-Type": "application/json", **headers}
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_review"}}
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_envelope_boundary():
+    # Exact independent compact-JSON arithmetic, including quotes and braces.
+    check_envelope({"x": "a" * (ENVELOPE_LIMIT - 8)})
+    with pytest.raises(ValueError):
+        check_envelope({"x": "a" * (ENVELOPE_LIMIT - 7)})
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"expected_authorization_generation": True},
+        {"expected_authorization_generation": 2**53},
+        {"original_text": "private\ud800"},
+        {"original_text": "private\x00"},
+        {"original_text": "private\x85"},
+        {"extra_private": {}},
+        {"mappings": []},
+    ],
+)
+def test_http_and_unchecked_store_reject_privately(client, store, changes):
+    payload = approval(store.application_instance_id, **changes)
+    before = snapshot(store.database.path)
+    response = client.post(
+        PATH, content=json.dumps(payload), headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 422
+    assert "private" not in response.text
+    # model_construct bypasses HTTP and all Pydantic validation deliberately.
+    unchecked = (
+        PreparedApproval.model_construct(**payload) if "extra_private" not in payload else payload
+    )
+    with pytest.raises((ValidationError, ValueError)):
+        store.approve_prepared_mappings(unchecked)
+    assert snapshot(store.database.path) == before
+
+
+def test_shared_budget_includes_independent_store_passes(store):
+    payload = PreparedApproval.model_validate(approval(store.application_instance_id))
+    with comparison_work() as budget:
+        budget.cells = 2_097_152
+        with pytest.raises(ComparisonLimit):
+            store.approve_prepared_mappings(payload)
+        assert budget.cells == 2_097_152
+    assert store.recent_approvals()["episodes"] == []
+
+
+def test_http_and_store_share_remaining_budget_before_any_write(client, initialized_settings):
+    payload = client_approval(client)
+    before = snapshot(initialized_settings.database_path)
+    with comparison_work() as budget:
+        # HTTP's four cells fit; independent store validation needs four more.
+        budget.cells = 2_097_152 - 7
+        response = client.post(PATH, json=payload)
+        assert response.status_code == 422
+        assert response.json() == {"detail": {"code": "comparison_limit"}}
+        assert budget.cells == 2_097_152
+    assert snapshot(initialized_settings.database_path) == before
+    assert client.post(PATH, json=payload).status_code == 201
+
+
+def test_direct_batch_anchor_cannot_touch_neighboring_zero_width_change(client, store):
+    addition = mapping(
+        "parcel ",
+        "parcel blue ",
+        operation="addition",
+        before_change_span={"start": 7, "end": 7},
+        after_change_span={"start": 7, "end": 12},
+    )
+    neighbor = mapping(
+        "boot",
+        "boat",
+        start=7,
+        occurrences=[
+            occurrence(7, before="boot", after="boat", current_range={"start": 12, "end": 16})
+        ],
+    )
+    payload = client_approval(client, original_text="parcel boot", mappings=[addition, neighbor])
+    # Each isolated mapping is valid. Only their touching zero-width boundary conflicts.
+    for selected in (addition, neighbor):
+        PreparedApproval.model_validate({**payload, "mappings": [selected]})
+    before = snapshot(store.database.path)
+    assert client.post(PATH, json=payload).status_code == 422
+    with pytest.raises(ValidationError, match="another selected change"):
+        store.approve_prepared_mappings(payload)
+    assert snapshot(store.database.path) == before
+
+
+def test_recent_is_content_free_keyset_and_owner_scoped(store, client):
+    approvals = [approval(store.application_instance_id) for _ in range(3)]
+    saved = [save(store, payload)[0] for payload in approvals]
+    first = client.get(PATH, params={"limit": 2})
+    assert first.status_code == 200
+    page = first.json()
+    assert [row["approval_id"] for row in page["episodes"]] == [
+        s["approval"]["approval_id"] for s in reversed(saved[1:])
+    ]
+    second = client.get(PATH, params={"limit": 2, "cursor": page["next_cursor"]}).json()
+    assert [row["approval_id"] for row in second["episodes"]] == [approvals[0]["approval_id"]]
+    assert second["next_cursor"] is None
+    assert "umber" not in first.text and "amber" not in first.text
+    assert all(row["mapping_count"] == 1 and row["snapshot_available"] for row in page["episodes"])
+    before = snapshot(store.database.path)
+    for hours in (2, -5):
+        boundary = json.loads(page["next_cursor"])
+        boundary["created_at"] = (
+            datetime.fromisoformat(boundary["created_at"])
+            .astimezone(timezone(timedelta(hours=hours)))
+            .isoformat()
+        )
+        cursor = json.dumps(boundary)
+        response = client.get(PATH, params={"limit": 2, "cursor": cursor})
+        assert response.status_code == 422
+        assert response.json()["detail"]["code"] == "invalid_review"
+        assert response.headers["cache-control"] == "no-store"
+        with pytest.raises(ValueError, match="invalid cursor"):
+            store.recent_approvals(limit=2, cursor=cursor)
+    assert snapshot(store.database.path) == before
+    for params in (
+        {"limit": 0},
+        {"limit": 51},
+        {"cursor": '{"private":true}'},
+        {"cursor": "private"},
+    ):
+        response = client.get(PATH, params=params)
+        assert response.status_code == 422
+        assert "private" not in response.text
+    assert client.get(PATH + "/" + str(uuid4())).status_code == 404
+
+
+@pytest.mark.parametrize("count", [20, 21])
+def test_mapping_count_and_display_order_are_exact(client, count):
+    phrases = [f"umber{i}" for i in range(count)]
+    original = " ".join(phrases)
+    mappings, start = [], 0
+    for i, phrase in enumerate(phrases):
+        mappings.append(mapping(phrase, f"amber{i}", start=start))
+        start += len(phrase) + 1
+    mappings.reverse()  # Approval order is display order, not coordinate sorting.
+    payload = client_approval(client, original_text=original, mappings=mappings)
+    response = client.post(PATH, json=payload)
+    assert response.status_code == (201 if count == 20 else 422)
+    if count == 20:
+        rows = response.json()["approval"]["mappings"]
+        assert [m["ordinal"] for m in rows] == list(range(1, 21))
+        assert [m["reusable_before_text"] for m in rows] == list(reversed(phrases))
+
+
+@pytest.mark.parametrize("length", [200, 201])
+def test_phrase_codepoint_boundary(client, length):
+    before, after = "𐐀" * length, "𐐁" * length
+    response = client.post(
+        PATH,
+        json=client_approval(
+            client,
+            original_text=before,
+            mappings=[mapping(before, after)],
+        ),
+    )
+    assert response.status_code == (201 if length == 200 else 422)
+
+
+@pytest.mark.parametrize("length", [500, 501])
+def test_restriction_and_sentence_boundaries(client, length):
+    response = client.post(
+        PATH,
+        json=client_approval(
+            client,
+            observed_sentence="𐐀" * length,
+            intended_sentence="𐐁" * length,
+            mappings=[mapping(applicability_context="🧭" * length)],
+        ),
+    )
+    assert response.status_code == (201 if length == 500 else 422)
+
+
+def test_only_blank_restriction_normalizes_not_empty_original_or_sentences(store):
+    payload = approval(
+        store.application_instance_id,
+        original_text="",
+        observed_sentence="",
+        intended_sentence="  ",
+        mappings=[
+            mapping(
+                applicability_context="  ",
+                occurrences=[
+                    occurrence(
+                        source_layer="starting_prepared",
+                        source_revision=0,
+                        provenance="manual",
+                    )
+                ],
+            )
+        ],
+    )
+    saved, _ = save(store, payload)
+    assert saved["approval"]["original_text"] == ""
+    assert saved["approval"]["observed_sentence"] == ""
+    assert saved["approval"]["intended_sentence"] == "  "
+    payload["mappings"][0]["applicability_context"] = None
+    assert save(store, payload)[0]["approval"] == saved["approval"]
+    payload["observed_sentence"] = None
+    with pytest.raises(PreparedConflict, match="approval_payload_changed"):
+        save(store, payload)
+
+
+@pytest.mark.parametrize("ancestry", ["manual", "mixed", "accepted_suggestion"])
+def test_client_declared_prepared_evidence_never_archives_prepared(store, ancestry):
+    accepted = ancestry == "accepted_suggestion"
+    o = occurrence(
+        source_layer="accepted_source" if accepted else "starting_prepared",
+        source_revision=1 if accepted else 0,
+        provenance=ancestry,
+        generation_request_id=str(uuid4()),
+        finding_id=str(uuid4()) if accepted else None,
+        alternative_id=str(uuid4()) if accepted else None,
+    )
+    payload = approval(
+        store.application_instance_id,
+        original_text="independent Original",
+        mappings=[mapping(occurrences=[o])],
+    )
+    saved, _ = save(store, payload)
+    stored = saved["approval"]["mappings"][0]["occurrences"][0]
+    assert stored.items() >= o.items()
+    assert "accepted_source_text" not in stored
+    with sqlite3.connect(store.database.path) as db:
+        columns = [r[1] for r in db.execute("PRAGMA table_info(personal_correction_episodes)")]
+        assert not {"starting_prepared_text", "current_prepared_text", "draft_text"} & set(columns)
+
+
+def test_normalized_equivalence_never_reenables_or_rewrites_current_rows(store):
+    saved, _ = save(store, approval(store.application_instance_id))
+    with sqlite3.connect(store.database.path) as db:
+        db.execute("UPDATE personal_correction_entries SET enabled=0")
+    store.set_profile_enabled(False, expected_authorization_generation=0)
+    payload = approval(
+        store.application_instance_id,
+        expected_authorization_generation=1,
+        original_text="ＵＭＢＥＲ",
+        mappings=[mapping("ＵＭＢＥＲ", "ＡＭＢＥＲ")],
+    )
+    equivalent, _ = save(store, payload)
+    assert equivalent["corrections"][0] == {**saved["corrections"][0], "enabled": False}
+    assert equivalent["profile"] == {"enabled": False, "authorization_generation": 1}
+    assert equivalent["approval"]["mappings"][0]["reusable_before_text"] == "ＵＭＢＥＲ"
+
+
+@pytest.mark.parametrize("equivalent,same_uuid", [(False, False), (True, False), (True, True)])
+def test_concurrent_new_saves_and_exact_uuid_reconcile(store, equivalent, same_uuid):
+    first = approval(store.application_instance_id)
+    second = copy.deepcopy(first) if same_uuid else approval(store.application_instance_id)
+    if not equivalent:
+        second.update(original_text="boot", mappings=[mapping("boot", "boat")])
+    barrier = Barrier(2)
+
+    def run(payload):
+        barrier.wait(timeout=10)
+        return save(store, payload)[1]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(run, (first, second)))
+    assert sum(results) == (1 if same_uuid else 2)
+    assert len(store.read().entries) == (1 if equivalent else 2)
+    assert len(store.recent_approvals()["episodes"]) == (1 if same_uuid else 2)
+
+
+def test_multiple_replacements_advance_generation_once_and_update_alias_in_place(store):
+    one, _ = save(store, approval(store.application_instance_id))
+    two, _ = save(
+        store,
+        approval(
+            store.application_instance_id, original_text="boot", mappings=[mapping("boot", "boat")]
+        ),
+    )
+    proposed = approval(
+        store.application_instance_id,
+        original_text="tan shoe",
+        mappings=[
+            mapping("tan", "ivory", replacement=replacement(one)),
+            mapping(
+                "shoe",
+                "coat",
+                start=4,
+                replacement=replacement(two),
+                occurrences=[
+                    occurrence(
+                        4,
+                        before="shoe",
+                        after="coat",
+                        current_range={"start": 6, "end": 10},
+                    )
+                ],
+            ),
+        ],
+    )
+    revised, _ = save(store, proposed)
+    assert revised["profile"]["authorization_generation"] == 1
+    assert [m["saved_entry_revision"] for m in revised["approval"]["mappings"]] == [2, 2]
+    assert [c["aliases"][0]["id"] for c in revised["corrections"]] == [
+        one["corrections"][0]["aliases"][0]["id"],
+        two["corrections"][0]["aliases"][0]["id"],
+    ]
+    assert [c["aliases"][0]["observed_alias"] for c in revised["corrections"]] == ["tan", "shoe"]
+
+
+def test_candidate_shared_budget_limit_and_mixed_source_regressions(client):
+    from test_correction_evidence import evidence
+
+    request = {**evidence(), "correction_contract_version": "personal-correction-v3"}
+    response = client.post(CANDIDATES, json=request)
+    assert response.status_code == 200
+    assert response.json()["comparison_status"] == "complete"
+    assert [r["mapping"]["operation"] for r in response.json()["candidates"]] == [
+        "addition",
+        "replacement",
+    ]
+    with comparison_work() as budget:
+        budget.cells = 2_097_152
+        result = client.post(CANDIDATES, json=request).json()
+        assert result["comparison_status"] == "limit"
+        assert result["unreviewed_regions"][0] == {
+            "region_position": 1,
+            "reason": "comparison_limit",
+        }
+        assert {r["region_position"] for r in result["unreviewed_regions"]} == {1}
+    for before in ("a" * 2049, "a " * 257):
+        result = client.post(
+            CANDIDATES,
+            json=candidates(
+                original_text=before,
+                regions=[
+                    {
+                        "source_layer": "original",
+                        "source_revision": 2,
+                        "source_range": {"start": 0, "end": len(before)},
+                        "current_range": {"start": 0, "end": 5},
+                    }
+                ],
+                occurrences=[],
+            ),
+        ).json()
+        assert result["comparison_status"] == "limit"
+        assert result["candidates"] == []
+
+
+def test_schema_generated_maximum_candidate_envelope_fits_transport(client):
+    payload = candidates(
+        original_text="𐐀" * 100_000,
+        starting_prepared_text="𐐀" * 100_000,
+        current_prepared_text="𐐀" * 100_000,
+    )
+    payload["occurrences"] = [
+        occurrence(
+            before="𐐀" * 200,
+            after="𐐀" * 200,
+            source_layer="accepted_source",
+            source_revision=0,
+            provenance="accepted_suggestion",
+            accepted_source_text="𐐀" * 200,
+            generation_request_id=str(uuid4()),
+            finding_id=str(uuid4()),
+            alternative_id=str(uuid4()),
+        )
+        for _ in range(64)
+    ]
+    payload["regions"] = [
+        {
+            "source_layer": "accepted_source",
+            "source_revision": 0,
+            "source_range": {"start": 0, "end": 200},
+            "current_range": {"start": 0, "end": 200},
+            "splices": [
+                {
+                    "source_range": {"start": 0, "end": 200},
+                    "current_range": {"start": 0, "end": 200},
+                }
+            ],
+        }
+        for _ in range(64)
+    ]
+    payload["requested_phrase_ranges"] = [
+        {
+            "region_position": i + 1,
+            "queue_position": 256,
+            "source_range": {"start": 0, "end": 200},
+        }
+        for i in range(64)
+    ]
+    model = PreparedCandidateRequest.model_validate(payload)
+    body = model.model_dump_json(ensure_ascii=True).encode()
+    envelope = model.model_dump(mode="json")
+    for field in ("original_text", "starting_prepared_text", "current_prepared_text"):
+        envelope[field] = ""
+    assert len(json.dumps(envelope, separators=(",", ":"))) < ENVELOPE_LIMIT
+    assert 3_600_000 < len(body) < 4_124_288 < WIRE_LIMIT
+    result = client.post(CANDIDATES, content=body, headers={"Content-Type": "application/json"})
+    assert result.status_code == 200
+    assert result.json()["comparison_status"] == "ambiguous"
+    assert len(result.json()["unreviewed_regions"]) >= 64
+
+
+def test_v3_database_immutability_constraints_and_loss_preventing_downgrade(store):
+    from alembic import command
+
+    from local_text.admin import _alembic_config
+
+    saved, _ = save(store, approval(store.application_instance_id))
+    with sqlite3.connect(store.database.path) as db:
+        for statement in (
+            "UPDATE personal_correction_episodes SET original_text='altered'",
+            "UPDATE personal_correction_episodes SET "
+            "correction_contract_version='personal-correction-v1'",
+            "UPDATE personal_correction_episode_mappings SET saved_entry_revision=9",
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+                db.execute(statement)
+        db.row_factory = sqlite3.Row
+        original = dict(db.execute("SELECT * FROM personal_correction_episodes").fetchone())
+        evidence = dict(db.execute("SELECT * FROM personal_correction_episode_mappings").fetchone())
+        for field, value in (
+            ("original_text", None),
+            ("original_text", "a" * 100_001),
+            ("prepared_revision", 2**53),
+            ("base_kind", "unknown"),
+        ):
+            row = {**original, "id": str(uuid4()), "approval_id": str(uuid4()), field: value}
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute(
+                    f"INSERT INTO personal_correction_episodes ({', '.join(row)}) "
+                    f"VALUES ({', '.join('?' for _ in row)})",
+                    tuple(row.values()),
+                )
+        for field, value in (
+            ("occurrences_json", None),
+            ("occurrences_json", "{}"),
+            ("occurrences_json", "[]"),
+            ("occurrences_json", "[{}]"),
+            ("saved_entry_revision", None),
+            ("ordinal", 21),
+            ("replacement_json", '{"replace_entry_id":"one"}'),
+        ):
+            row = {**evidence, "id": str(uuid4()), "ordinal": 2, field: value}
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute(
+                    f"INSERT INTO personal_correction_episode_mappings ({', '.join(row)}) "
+                    f"VALUES ({', '.join('?' for _ in row)})",
+                    tuple(row.values()),
+                )
+    before = store.database.path.read_bytes()
+    with pytest.raises(RuntimeError, match="cannot be represented losslessly"):
+        command.downgrade(_alembic_config(store.database.url), "0007_personal_corrections_v2")
+    assert store.database.path.read_bytes() == before
+    assert store.approval_detail(saved["approval"]["approval_id"])["approval"] == saved["approval"]
+
+
+def test_v3_database_nested_metadata_guards(store):
+    saved, _ = save(store, approval(store.application_instance_id))
+    before = snapshot(store.database.path)
+    saved_occurrence = saved["approval"]["mappings"][0]["occurrences"][0]
+    valid_replacement = replacement(saved)
+    with sqlite3.connect(store.database.path) as db:
+        db.row_factory = sqlite3.Row
+        evidence = dict(db.execute("SELECT * FROM personal_correction_episode_mappings").fetchone())
+
+        def insert(occurrence, replacement):
+            row = {
+                **evidence,
+                "id": str(uuid4()),
+                "ordinal": 2,
+                "occurrences_json": json.dumps([occurrence]),
+                "replacement_json": json.dumps(replacement) if replacement else None,
+            }
+            db.execute(
+                f"INSERT INTO personal_correction_episode_mappings ({', '.join(row)}) "
+                f"VALUES ({', '.join('?' for _ in row)})",
+                tuple(row.values()),
+            )
+
+        # Missing/null optional ancestry and both boolean values remain representable.
+        insert({k: v for k, v in saved_occurrence.items() if v is not None}, None)
+        db.rollback()
+        insert(saved_occurrence, valid_replacement)
+        db.rollback()
+        for operation, enabled in (("replacement", True), ("addition", False), ("removal", False)):
+            insert(
+                {
+                    **saved_occurrence,
+                    "generation_request_id": str(uuid4()),
+                    "finding_id": str(uuid4()),
+                    "alternative_id": str(uuid4()),
+                },
+                {
+                    **valid_replacement,
+                    "confirmed_old": {
+                        "operation": operation,
+                        "reusable_before_text": "a" * 200,
+                        "reusable_intended_text": "b",
+                        "applicability_context": "c" * 500,
+                        "enabled": enabled,
+                    },
+                },
+            )
+            db.rollback()
+        for field, value in (
+            ("occurrence_id", "x" * 37),
+            ("occurrence_id", "x" * 35),
+            ("generation_request_id", {"arbitrary": "object"}),
+            ("generation_request_id", "x" * 37),
+            ("finding_id", str(uuid4())),
+            ("alternative_id", str(uuid4())),
+            ("finding_id", [str(uuid4())]),
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="invalid Personal Correction v3"):
+                insert({**saved_occurrence, field: value}, None)
+        for changes in (
+            {"finding_id": "x" * 37, "alternative_id": str(uuid4())},
+            {"finding_id": str(uuid4()), "alternative_id": {"arbitrary": "object"}},
+            {"source_layer": "accepted_source", "provenance": "accepted_suggestion"},
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="invalid Personal Correction v3"):
+                insert({**saved_occurrence, **changes}, None)
+        for field, value in (
+            ("replace_entry_id", "x" * 37),
+            ("replace_entry_id", "x" * 35),
+            ("confirmed_old", {"enabled": "not-a-boolean"}),
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="invalid Personal Correction v3"):
+                insert(saved_occurrence, {**valid_replacement, field: value})
+        for field, value in (
+            ("operation", None),
+            ("operation", "unknown"),
+            ("reusable_before_text", 123),
+            ("reusable_before_text", ""),
+            ("reusable_intended_text", "b" * 201),
+            ("applicability_context", {}),
+            ("applicability_context", "c" * 501),
+            ("enabled", 0),
+            ("enabled", "false"),
+            ("enabled", None),
+        ):
+            changed = {
+                **valid_replacement,
+                "confirmed_old": {**valid_replacement["confirmed_old"], field: value},
+            }
+            with pytest.raises(sqlite3.IntegrityError, match="invalid Personal Correction v3"):
+                insert(saved_occurrence, changed)
+        for missing in ("operation", "reusable_before_text", "reusable_intended_text", "enabled"):
+            changed = {
+                **valid_replacement,
+                "confirmed_old": {
+                    k: v for k, v in valid_replacement["confirmed_old"].items() if k != missing
+                },
+            }
+            with pytest.raises(sqlite3.IntegrityError, match="invalid Personal Correction v3"):
+                insert(saved_occurrence, changed)
+        db.rollback()
+    assert snapshot(store.database.path) == before
+
+
+@pytest.mark.parametrize("declared", [None, b"1", str(WIRE_LIMIT + 1).encode()])
+def test_streaming_cap_stops_consuming_before_json_or_excess_chunks(client, declared):
+    # Unlike TestClient's content iterator, these are separate ASGI receive events.
+    # Invalid UTF-8 at the start must still return 413, never a parser 422.
+    chunks = [b"\xff", b" " * (WIRE_LIMIT - 1), b"x", b"never consumed"]
+    consumed, sent = [], []
+    headers = [(b"content-type", b"application/json")]
+    if declared is not None:
+        headers.append((b"content-length", declared))
+
+    async def run():
+        async def receive():
+            index = len(consumed)
+            consumed.append(index)
+            return {"type": "http.request", "body": chunks[index], "more_body": True}
+
+        async def send(message):
+            sent.append(message)
+
+        await client.app(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0", "spec_version": "2.4"},
+                "method": "POST",
+                "path": PATH,
+                "raw_path": PATH.encode(),
+                "query_string": b"",
+                "headers": headers,
+                "scheme": "http",
+                "server": ("test", 80),
+                "client": ("test", 123),
+                "http_version": "1.1",
+                "root_path": "",
+            },
+            receive,
+            send,
+        )
+
+    asyncio.run(run())
+    assert sent[0]["status"] == 413
+    assert len(consumed) == (0 if declared == str(WIRE_LIMIT + 1).encode() else 3)
+    body = b"".join(m.get("body", b"") for m in sent)
+    assert json.loads(body) == {"detail": {"code": "request_too_large"}}
+
+
+@pytest.mark.parametrize("management", ["disable", "delete", "edit"])
+def test_replacement_serializes_with_management_without_partial_history(store, management):
+    saved, _ = save(store, approval(store.application_instance_id))
+    payload = approval(
+        store.application_instance_id,
+        mappings=[
+            mapping(
+                after="ochre",
+                replacement=replacement(saved),
+            )
+        ],
+    )
+    barrier = Barrier(2)
+
+    def replace():
+        barrier.wait(timeout=10)
+        try:
+            save(store, payload)
+            return "saved"
+        except PreparedConflict:
+            return "conflict"
+
+    def manage():
+        barrier.wait(timeout=10)
+        with store.database.session_factory.begin() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            if management == "delete":
+                session.execute(text("DELETE FROM personal_correction_entries"))
+            elif management == "disable":
+                session.execute(
+                    text("UPDATE personal_correction_entries SET enabled=0, revision=revision+1")
+                )
+            else:
+                session.execute(
+                    text(
+                        "UPDATE personal_correction_entries SET "
+                        "applicability_context='managed', revision=revision+1"
+                    )
+                )
+            session.execute(
+                text(
+                    "UPDATE personal_correction_profiles "
+                    "SET authorization_generation=authorization_generation+1"
+                )
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        replaced = executor.submit(replace)
+        managed = executor.submit(manage)
+        outcome = replaced.result(timeout=10)
+        managed.result(timeout=10)
+    assert store.read().authorization_generation == (2 if outcome == "saved" else 1)
+    with sqlite3.connect(store.database.path) as db:
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("SELECT count(*) FROM personal_correction_episodes").fetchone()[0] == (
+            2 if outcome == "saved" else 1
+        )
+        if management == "disable":
+            assert store.read().entries[0].enabled is False
+        if management == "delete":
+            assert not store.read().entries
+            assert db.execute("SELECT count(*) FROM personal_correction_events").fetchone()[0] == 0
+
+
+def test_detail_and_recent_do_not_resolve_foreign_owner_history(store, client):
+    saved, _ = save(store, approval(store.application_instance_id))
+    with sqlite3.connect(store.database.path) as db:
+        # Adversarial foreign history, deliberately outside the supported writer.
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute("DROP TRIGGER pc_v2_episode_immutable")
+        db.execute("UPDATE personal_correction_episodes SET owner_id='foreign'")
+    response = client.get(PATH + "/" + saved["approval"]["approval_id"])
+    assert response.status_code == 404
+    assert "umber" not in response.text
+    assert "does not prove that no save occurred" in response.text
+    assert client.get(PATH).json() == {"episodes": [], "next_cursor": None}
+
+
+def test_unready_history_reads_are_no_store_and_never_migrate(initialized_settings):
+    with sqlite3.connect(initialized_settings.database_path) as db:
+        db.execute("UPDATE alembic_version SET version_num='0007_personal_corrections_v2'")
+    before = snapshot(initialized_settings.database_path)
+    client = TestClient(create_app(initialized_settings))
+    for path in (PATH, PATH + "/" + str(uuid4())):
+        response = client.get(path)
+        assert response.status_code == 503
+        assert response.headers.get("cache-control") == "no-store"
+    assert snapshot(initialized_settings.database_path) == before

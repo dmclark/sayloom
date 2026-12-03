@@ -635,7 +635,7 @@ def test_install_requires_explicit_initialization_and_never_starts_service(tmp_p
     assert not (checkout / ".venv").exists()
     with sqlite3.connect(tmp_path / "data.sqlite3") as connection:
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0007_personal_corrections_v2",
+            "0008_personal_corrections_v3",
         )
         assert connection.execute("SELECT count(*) FROM active_prompt").fetchone() == (1,)
 
@@ -1298,7 +1298,7 @@ def test_development_activation_and_restart_preserve_coexisting_stable(
             backup_revisions.add(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()
             )
-    assert ("0007_personal_corrections_v2",) in backup_revisions
+    assert ("0008_personal_corrections_v3",) in backup_revisions
     assert alias.resolve() == dev_checkout / "raycast/open-sayloom.sh"
     assert not (tmp_path / "irrelevant-command-path").exists()
 
@@ -1423,7 +1423,7 @@ def add_schema_release(upstream: Path, *, fail_live: bool = False) -> str:
     source = upstream / "src/local_text/database.py"
     source.write_text(
         source.read_text().replace(
-            'SCHEMA_REVISION = "0007_personal_corrections_v2"',
+            'SCHEMA_REVISION = "0008_personal_corrections_v3"',
             'SCHEMA_REVISION = "0007_synthetic_release"',
         )
     )
@@ -1434,7 +1434,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0007_synthetic_release"
-down_revision = "0007_personal_corrections_v2"
+down_revision = "0008_personal_corrections_v3"
 
 
 def upgrade():
@@ -2050,7 +2050,7 @@ def test_populated_guard_refuses_without_mutation_and_clean_is_a_different_datab
             "SELECT value_json FROM app_settings WHERE key = 'keep'"
         ).fetchone() == ("219",)
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0007_personal_corrections_v2",
+            "0008_personal_corrections_v3",
         )
     with sqlite3.connect(fresh) as connection:
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
