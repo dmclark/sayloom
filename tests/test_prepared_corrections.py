@@ -9,7 +9,7 @@ import copy
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from threading import Barrier
 from uuid import uuid4
 
@@ -651,6 +651,39 @@ def test_recent_is_content_free_keyset_and_owner_scoped(store, client):
         assert response.status_code == 422
         assert "private" not in response.text
     assert client.get(PATH + "/" + str(uuid4())).status_code == 404
+
+
+def test_recent_ties_and_deleted_page_boundary_remain_read_only(store, client, monkeypatch):
+    # Equal timestamps must use the episode ID, including when that boundary is deleted.
+    import local_text.prepared_corrections as prepared
+
+    monkeypatch.setattr(prepared, "utc_now", lambda: datetime(2026, 12, 3, tzinfo=UTC))
+    saved = [save(store, approval(store.application_instance_id))[0] for _ in range(5)]
+    ordered = sorted(saved, key=lambda item: item["approval"]["id"], reverse=True)
+    first = client.get(PATH, params={"limit": 2})
+    assert first.headers["cache-control"] == "no-store"
+    page = first.json()
+    assert [item["episode_id"] for item in page["episodes"]] == [
+        item["approval"]["id"] for item in ordered[:2]
+    ]
+    deleted = ordered[1]["approval"]["approval_id"]
+    with sqlite3.connect(store.database.path) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("DELETE FROM personal_correction_episodes WHERE approval_id=?", (deleted,))
+    before = snapshot(store.database.path)
+    second = client.get(PATH, params={"limit": 2, "cursor": page["next_cursor"]}).json()
+    last = client.get(PATH, params={"limit": 2, "cursor": second["next_cursor"]}).json()
+    assert [item["episode_id"] for item in second["episodes"] + last["episodes"]] == [
+        item["approval"]["id"] for item in ordered[2:]
+    ]
+    assert last["next_cursor"] is None
+    for identifier in (deleted, str(uuid4())):
+        missing = client.get(PATH + "/" + identifier)
+        assert missing.status_code == 404
+        assert missing.headers["cache-control"] == "no-store"
+        assert "does not prove" in missing.json()["detail"]["message"]
+        assert "umber" not in missing.text and "amber" not in missing.text
+    assert snapshot(store.database.path) == before
 
 
 @pytest.mark.parametrize("count", [20, 21])

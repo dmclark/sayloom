@@ -216,6 +216,7 @@
                     <button id="close-missed-repair" class="dialog-close" type="button" aria-label="Dismiss Personal correction review">×</button>
                   </header>
                   <p id="missed-repair-review-state" class="missed-repair-review-state" role="status" aria-live="polite"></p>
+                  <button id="inspect-saved-approvals" class="button button-quiet" type="button">Inspect saved approvals (read only)</button>
                   <section id="original-review-inputs" class="missed-repair-sentences" hidden>
                     <div class="missed-repair-sentence">
                       <label for="selected-original">Selected Original</label>
@@ -325,6 +326,26 @@
               </p>
               <p id="personal-corrections-empty" class="personal-corrections-empty">No corrections saved yet.</p>
               <div id="personal-correction-list" class="personal-correction-list" aria-label="Saved Personal corrections"></div>
+            </section>
+            <section class="settings-section" id="approval-inspection" aria-labelledby="approval-inspection-title">
+              <div class="settings-section-heading">
+                <div>
+                  <h3 id="approval-inspection-title">Recent approvals</h3>
+                  <p>Read-only save reconciliation, not draft recovery. Inspection never restores review, changes Prepared or Outgoing, or saves again. Reload loses unsaved drafts and pending payloads.</p>
+                </div>
+                <button id="approvals-latest" class="button" type="button">Latest approvals</button>
+              </div>
+              <p id="approvals-state" class="settings-save-state" role="status" aria-live="polite"></p>
+              <ul id="approvals-list" class="approval-summaries" aria-label="Approval summaries"></ul>
+              <button id="approvals-older" class="button" type="button" disabled>Older approvals</button>
+              <form id="approval-lookup" class="approval-lookup">
+                <label for="approval-uuid">Approval UUID</label>
+                <input id="approval-uuid" type="text" maxlength="36" autocomplete="off" spellcheck="false" required>
+                <button class="button" type="submit">Inspect approval</button>
+              </form>
+              <p id="approval-detail-state" class="settings-save-state" role="status" aria-live="polite"></p>
+              <button id="approval-close" class="button" type="button" hidden>Close private detail</button>
+              <div id="approval-detail" aria-label="Selected approval detail"></div>
             </section>
             <section class="settings-section target-settings" aria-labelledby="targets-title">
               <div class="settings-section-heading">

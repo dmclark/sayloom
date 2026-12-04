@@ -493,6 +493,19 @@ main { padding-top: 8px; }
 .personal-correction-card footer { display: flex; align-items: center; gap: 12px; }
 .personal-correction-card footer span { color: var(--muted); font-size: 0.68rem; }
 
+.approval-summaries { display: grid; gap: 6px; padding: 0; list-style: none; }
+.approval-summaries .button { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.approval-lookup { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; font-size: 0.76rem; }
+.approval-lookup input { width: 38ch; max-width: 100%; padding: 8px; border: 1px solid var(--line); background: var(--paper-bright); color: var(--ink); }
+#approval-detail article { margin-top: 16px; padding: 18px; border: 1px solid var(--line); background: var(--paper-bright); }
+#approval-detail h4 { margin: 0 0 12px; font-size: 0.9rem; }
+#approval-detail h5 { margin: 16px 0 6px; color: var(--muted); font-size: 0.72rem; }
+#approval-detail details { margin: 12px 0; }
+#approval-detail summary { cursor: pointer; color: var(--blue-dark); font-size: 0.76rem; }
+#approval-detail p { font-size: 0.78rem; }
+#approval-detail pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font-size: 0.76rem; }
+#approval-detail section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+
 body:has(.missed-repair-inline:not([hidden])) { height: auto; overflow: auto; }
 .workspace:has(.missed-repair-inline:not([hidden])) { height: auto; min-height: min-content; }
 .workspace:not(.is-side-by-side):not(.is-prepared-maximized):has(.missed-repair-inline:not([hidden])) {
