@@ -87,6 +87,15 @@
     personalCorrectionsState: document.querySelector("#personal-corrections-state"),
     personalCorrectionsEmpty: document.querySelector("#personal-corrections-empty"),
     personalCorrectionList: document.querySelector("#personal-correction-list"),
+    approvalsLatest: document.querySelector("#approvals-latest"),
+    approvalsOlder: document.querySelector("#approvals-older"),
+    approvalsState: document.querySelector("#approvals-state"),
+    approvalsList: document.querySelector("#approvals-list"),
+    approvalLookup: document.querySelector("#approval-lookup"),
+    approvalUuid: document.querySelector("#approval-uuid"),
+    approvalDetailState: document.querySelector("#approval-detail-state"),
+    approvalDetail: document.querySelector("#approval-detail"),
+    approvalClose: document.querySelector("#approval-close"),
     missedRepairReview: document.querySelector("#missed-repair-review"),
     missedRepairForm: document.querySelector("#missed-repair-form"),
     closeMissedRepair: document.querySelector("#close-missed-repair"),
@@ -1120,6 +1129,14 @@
       updateSentenceLimitState();
     } catch (error) {
       if (binding !== missedRepairBinding || binding.state === "stale") return;
+      if (!missedRepairIsCurrent(binding)) {
+        markMissedRepairStale("This review is stale because the draft changed.");
+        return;
+      }
+      if (["personal_correction_version_conflict", "authorization_changed"].includes(error?.code)) {
+        markMissedRepairStale("Reload and inspect saved approvals read-only. Do not rebuild this request or save it with a new UUID.");
+        return;
+      }
       if (error?.code === "stale_personal_correction_result") {
         markMissedRepairStale("This review is stale because the prompt version changed.");
         return;
@@ -1219,6 +1236,14 @@
       elements.dismissMissedRepair.textContent = "Close";
     } catch (error) {
       if (binding !== missedRepairBinding || binding.state === "stale") return;
+      if (!missedRepairIsCurrent(binding)) {
+        markMissedRepairStale("This review is stale because the draft changed.");
+        return;
+      }
+      if (["personal_correction_version_conflict", "authorization_changed"].includes(error?.code)) {
+        markMissedRepairStale("Reload and inspect saved approvals read-only. Do not rebuild this request or save it with a new UUID.");
+        return;
+      }
       if (error?.code === "stale_personal_correction_result") {
         markMissedRepairStale("This review is stale because the prompt version changed.");
         return;
@@ -1638,8 +1663,6 @@
       if (
         payload && typeof payload.detail === "object"
         && typeof payload.detail.code === "string"
-        && typeof payload.detail.message === "string"
-        && typeof payload.detail.retry_action === "string"
       ) detail = payload.detail;
     } catch (_error) {
       detail = null;
@@ -1649,8 +1672,8 @@
       summary: `${operation} was rejected by the server.`,
       httpStatus: response.status,
       code: detail?.code || "server_rejection",
-      message: detail?.message || "No additional safe detail is available.",
-      retryAction: detail?.retry_action || "Retry the operation.",
+      message: typeof detail?.message === "string" ? detail.message : "No additional safe detail is available.",
+      retryAction: typeof detail?.retry_action === "string" ? detail.retry_action : "Retry the operation.",
     });
   }
 
@@ -2539,6 +2562,176 @@
     renderPersonalCorrections();
   }
 
+  // Recovery owns only this read-only surface. It never updates the live profile,
+  // review binding, saved-item lineage, or any editor/output state.
+  let approvalPageRequest = 0;
+  let approvalDetailRequest = 0;
+  let nextApprovalCursor = null;
+
+  function closeApprovalDetail() {
+    ++approvalDetailRequest;
+    elements.approvalDetail.replaceChildren();
+    elements.approvalDetailState.textContent = "";
+    elements.approvalClose.hidden = true;
+  }
+
+  function approvalText(container, label, value) {
+    const structured = value !== null && typeof value === "object";
+    const heading = document.createElement(structured ? "summary" : "h5");
+    heading.textContent = label;
+    const text = document.createElement("pre");
+    text.textContent = value === undefined ? "Unavailable in this historical receipt."
+      : value === null ? "Not recorded."
+        : typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+    if (structured) {
+      const details = document.createElement("details");
+      details.append(heading, text);
+      container.append(details);
+    } else container.append(heading, text);
+  }
+
+  function renderApprovalDetail(receipt) {
+    const approval = receipt.approval;
+    const historical = document.createElement("article");
+    const title = document.createElement("h4");
+    title.textContent = "Historical approval — immutable saved evidence";
+    historical.append(title);
+    const { original_text, mappings, observed_sentence, intended_sentence, ...metadata } = approval;
+    approvalText(historical, "Receipt and source binding", {
+      receipt_version: receipt.receipt_version ?? "v2 receipt (unversioned envelope)", ...metadata,
+    });
+    if (!approval.binding) approvalText(historical, "Prepared binding", undefined);
+    approvalText(historical, "Retained Original (exact whitespace)", original_text);
+    approvalText(historical, "Optional observed sentence", observed_sentence);
+    approvalText(historical, "Optional intended sentence", intended_sentence);
+    mappings.forEach((mapping) => {
+      const section = document.createElement("section");
+      const heading = document.createElement("h4");
+      heading.textContent = `Mapping ${mapping.ordinal} · ${mapping.operation}`;
+      section.append(heading);
+      approvalText(section, "Reusable before phrase", mapping.reusable_before_text);
+      approvalText(section, "Reusable intended phrase", mapping.reusable_intended_text);
+      approvalText(section, "Exact restriction", Object.hasOwn(mapping, "applicability_context")
+        ? mapping.applicability_context : approval.applicability_context);
+      approvalText(section, "Saved entry revision", mapping.saved_entry_revision);
+      if (!mapping.before_change_span || !mapping.after_change_span) {
+        approvalText(section, "Change spans", undefined);
+      }
+      approvalText(section, "Source / provenance", mapping.occurrences);
+      const { reusable_before_text, reusable_intended_text, occurrences, ...evidence } = mapping;
+      approvalText(section, "Recorded operation, spans and identifiers", evidence);
+      historical.append(section);
+    });
+    const current = document.createElement("article");
+    const currentTitle = document.createElement("h4");
+    currentTitle.textContent = "Current state at inspection — not historical approval";
+    current.append(currentTitle);
+    const explanation = document.createElement("p");
+    explanation.textContent = "Current entries may be revised or disabled. Saved revisions above never come from current entries. Inspection does not re-enable or revise anything.";
+    current.append(explanation);
+    if (receipt.profile) {
+      const state = document.createElement("p");
+      state.textContent = `Current profile: ${receipt.profile.enabled ? "enabled" : "disabled"}.`;
+      current.append(state);
+    }
+    (receipt.corrections || []).forEach((entry) => {
+      const state = document.createElement("p");
+      state.textContent = `Current entry ${entry.id}: revision ${entry.revision}, ${entry.enabled ? "enabled" : "disabled"}.`;
+      current.append(state);
+    });
+    approvalText(current, "Current profile", receipt.profile);
+    approvalText(current, "Current corrections", receipt.corrections);
+    elements.approvalDetail.replaceChildren(historical, current);
+  }
+
+  async function inspectApproval(id) {
+    closeApprovalDetail();
+    elements.approvalUuid.value = id;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+      elements.approvalDetailState.textContent = "Enter a canonical lowercase approval UUID.";
+      return;
+    }
+    const request = approvalDetailRequest;
+    elements.approvalClose.hidden = false;
+    elements.approvalDetailState.textContent = "Reading selected approval…";
+    try {
+      const response = await fetch(`/api/personal-corrections/episodes/${id}`, { cache: "no-store" });
+      if (request !== approvalDetailRequest) return;
+      if (!response.ok) {
+        elements.approvalDetailState.textContent = response.status === 404
+          ? "Approval unavailable in this database. It may have been deleted; this does not prove no save occurred. Do not replay with a fresh UUID."
+          : "Approval could not be read. Save outcome remains unknown. Retry inspection, not saving.";
+        return;
+      }
+      const receipt = await readJson(response, "Approval inspection");
+      if (request !== approvalDetailRequest) return;
+      if (receipt?.approval?.approval_id !== id || !Array.isArray(receipt.approval.mappings)) {
+        throw new Error("invalid receipt");
+      }
+      renderApprovalDetail(receipt);
+      elements.approvalDetailState.textContent = "Committed approval found. This is inspection only; no draft or saved-item link was restored.";
+    } catch {
+      if (request !== approvalDetailRequest) return;
+      elements.approvalDetailState.textContent = "Approval could not be read. Save outcome remains unknown. Retry inspection, not saving.";
+    }
+  }
+
+  async function loadApprovalPage(cursor = null) {
+    const request = ++approvalPageRequest;
+    closeApprovalDetail();
+    nextApprovalCursor = null;
+    elements.approvalsOlder.disabled = true;
+    elements.approvalsList.replaceChildren();
+    elements.approvalsState.textContent = "Reading approval summaries…";
+    try {
+      const query = new URLSearchParams({ limit: "20" });
+      if (cursor !== null) query.set("cursor", cursor);
+      const response = await fetch(`/api/personal-corrections/episodes?${query}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("unavailable");
+      const page = await readJson(response, "Recent approvals");
+      if (request !== approvalPageRequest) return;
+      if (!Array.isArray(page?.episodes) || page.episodes.length > 20
+        || !(page.next_cursor === null || typeof page.next_cursor === "string")) {
+        throw new Error("invalid page");
+      }
+      elements.approvalsList.replaceChildren(...page.episodes.map((summary) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "button button-quiet";
+        button.textContent = `${summary.created_at} · ${summary.approval_id} · ${summary.correction_contract_version} · ${summary.mapping_count} mappings · Original ${summary.snapshot_available ? "retained" : "unavailable"}`;
+        button.addEventListener("click", () => inspectApproval(summary.approval_id));
+        item.append(button);
+        return item;
+      }));
+      nextApprovalCursor = page.next_cursor;
+      elements.approvalsOlder.disabled = nextApprovalCursor === null;
+      elements.approvalsState.textContent = page.episodes.length
+        ? "Up to 20 summaries per page, newest first. Select one to retrieve private wording."
+        : "No approvals on this page. Absence does not prove that an uncertain save never committed. Refresh latest or inspect a known UUID.";
+    } catch {
+      if (request !== approvalPageRequest) return;
+      elements.approvalsState.textContent = "Approval summaries could not be read. Retry Latest approvals; no save outcome can be inferred.";
+    }
+  }
+
+  elements.approvalsLatest.addEventListener("click", () => loadApprovalPage());
+  elements.approvalsOlder.addEventListener("click", () => {
+    if (nextApprovalCursor !== null) loadApprovalPage(nextApprovalCursor);
+  });
+  elements.approvalLookup.addEventListener("submit", (event) => {
+    event.preventDefault();
+    inspectApproval(elements.approvalUuid.value);
+  });
+  elements.approvalClose.addEventListener("click", closeApprovalDetail);
+  elements.approvalUuid.addEventListener("input", closeApprovalDetail);
+  document.querySelector("#inspect-saved-approvals").addEventListener("click", () => {
+    elements.approvalUuid.value = missedRepairBinding?.savePayload
+      ? missedRepairBinding.approvalId : "";
+    showDestination("settings");
+    document.querySelector("#approval-inspection").scrollIntoView({ block: "start" });
+  });
+
   function renderTargetList() {
     elements.targetList.textContent = "";
     if (targetRecords.length === 0) {
@@ -2657,7 +2850,12 @@
     elements.navWorkspace.toggleAttribute("aria-current", workspaceVisible);
     elements.navSettings.toggleAttribute("aria-current", settingsVisible);
     if (!settingsVisible && elements.targetDialog.open) elements.targetDialog.close();
+    if (!settingsVisible) {
+      ++approvalPageRequest;
+      closeApprovalDetail();
+    }
     if (settingsVisible) {
+      loadApprovalPage();
       loadPersonalCorrections().catch(() => {
         elements.personalCorrectionsState.textContent = "Personal corrections could not be loaded.";
       });
