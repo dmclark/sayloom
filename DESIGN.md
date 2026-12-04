@@ -123,6 +123,36 @@ their familiar behavior.
 - Failures remain inspectable as quiet, ruled records beside the workflow that
   owns them, without interrupting Original fail-open.
 
+## Information architecture direction
+
+**Accepted, 2026-12-03:** The owner agreed this bounded desktop direction in the
+[IA interview](https://ampcode.com/threads/T-6d671f8d-f661-4805-9350-8ad5a479b4b6).
+It extends navigation beyond the earlier layout descriptions below; it is not
+an implemented UI or a complete screen specification. [PRODUCT.md](PRODUCT.md)
+remains product authority, and the approved Prepared workflow is unchanged.
+
+- Keep editing as the primary Workspace task. Give Personal Corrections its own
+  destination for browsing and management, with shortcuts from Workspace.
+- Start with correction-related material, including correction history, on one
+  filterable, sortable page rather than separate destinations for every category.
+  Keep current saved corrections distinguishable from historical approvals.
+- Do not commit to permanent separation from passage activity history. Relevant
+  passage activity may join or connect to the page when available; correction
+  records may be less meaningful without that context.
+
+**Deferred:** exact layout, filters, status labels and passage-history integration.
+“Approved,” “unapproved” and “new” are examples, not selected categories or new
+retention requirements. Revisit integration before implementing activity-history
+review, or sooner if correction records lack enough context to understand them.
+Until then, use only already-authorized, available passage evidence and do not
+imply that complete activity history exists.
+
+No broad redesign or prototype is required now. Prototype only a concrete
+browsing or context question that cannot be settled in conversation. #211's
+Settings placement can remain interim; this direction does not block its delivery
+or authorize moving it. Implementation, Git delivery and activation remain
+separately authorized.
+
 ## Colors
 
 The strategy is restrained: neutrals own the surface and thread blue marks
