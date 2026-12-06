@@ -440,6 +440,8 @@ class PersonalCorrectionEntryRecord:
     created_at: datetime
     updated_at: datetime
     aliases: tuple[PersonalCorrectionAliasRecord, ...]
+    operation: str | None
+    reusable_before_text: str | None
 
 
 @dataclass(frozen=True)
@@ -933,6 +935,8 @@ class PersonalCorrectionStore:
                 created_at=_utc(entry.created_at),
                 updated_at=_utc(entry.updated_at),
                 aliases=tuple(aliases_by_entry[entry.id]),
+                operation=entry.operation,
+                reusable_before_text=entry.reusable_before_text,
             )
             for entry in entries
         )

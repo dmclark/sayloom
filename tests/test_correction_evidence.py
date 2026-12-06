@@ -598,9 +598,11 @@ def test_accepted_candidate_checks_known_revision_zero_source(
 
 @pytest.mark.parametrize("accepted_revision", [0, 1])
 @pytest.mark.parametrize("repair_layer", ["starting_prepared", "original"])
+@pytest.mark.parametrize("projected", [False, True])
 def test_accepted_change_and_disjoint_repair_require_known_starting_history(
     accepted_revision,
     repair_layer,
+    projected,
 ):
     payload = evidence("send parcel; umber", "send blue parcel; amber")
     payload["binding"]["prepared_revision"] = 2
@@ -620,6 +622,8 @@ def test_accepted_change_and_disjoint_repair_require_known_starting_history(
             "splices": [{"source_range": span(13, 18), "current_range": span(18, 23)}],
         },
     ]
+    if projected:
+        payload["regions"][0]["starting_range"] = span(0, 5)
     if repair_layer == "original":
         payload["binding"]["base_kind"] = "generated"
         payload["starting_prepared_text"] = "send parcel; amber"
@@ -637,7 +641,7 @@ def test_accepted_change_and_disjoint_repair_require_known_starting_history(
     addition = result["candidates"][0]
     assert addition["saveable"] is True
     assert addition["occurrences"][0]["occurrence_id"] == occurrence["occurrence_id"]
-    if accepted_revision:
+    if accepted_revision and not projected:
         assert result["comparison_status"] == "partial"
         assert result["unreviewed_regions"] == [
             {"region_position": 2, "reason": "ambiguous_location"}
@@ -652,6 +656,38 @@ def test_accepted_change_and_disjoint_repair_require_known_starting_history(
         assert repair["expanded_current_range"] == span(18, 23)
     # An unchecked accepted splice must not become a gap exemption for its peer.
     payload["regions"][0]["splices"][0]["source_range"] = span(4, 5)
+    result = derive(payload)
+    assert result["comparison_status"] == "ambiguous"
+    assert not any(row["saveable"] for row in result["candidates"])
+
+
+@pytest.mark.parametrize("projection", [span(0, 5), span(14, 20), span(100, 105)])
+def test_accepted_projection_cannot_relocate_to_equal_words_or_exempt_unchecked_text(projection):
+    payload = evidence("umber parcel; umber", "umber parcel; amber")
+    payload["binding"]["prepared_revision"] = 2
+    accepted = {
+        "source_layer": "accepted_source",
+        "source_revision": 1,
+        "source_range": span(14, 19),
+        "current_range": span(14, 19),
+    }
+    payload["regions"] = [
+        {
+            **accepted,
+            "starting_range": projection,
+            "splices": [{"source_range": span(14, 19), "current_range": span(14, 19)}],
+        }
+    ]
+    payload["occurrences"] = [
+        {
+            **payload["occurrences"][0],
+            **accepted,
+            "provenance": "accepted_suggestion",
+            "accepted_source_text": "umber",
+            "finding_id": str(uuid4()),
+            "alternative_id": str(uuid4()),
+        }
+    ]
     result = derive(payload)
     assert result["comparison_status"] == "ambiguous"
     assert not any(row["saveable"] for row in result["candidates"])

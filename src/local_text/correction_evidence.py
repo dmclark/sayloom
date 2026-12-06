@@ -102,6 +102,13 @@ class EvidenceRegion(EvidenceModel):
     source_range: CodepointRange
     current_range: CodepointRange
     splices: tuple[ComposedSplice, ...] = Field(default=(), max_length=64, strict=False)
+    starting_range: CodepointRange | None = None
+
+    @model_validator(mode="after")
+    def accepted_projection(self):
+        if self.starting_range is not None and self.source_layer != "accepted_source":
+            raise ValueError("unexpected starting projection")
+        return self
 
 
 class RequestedPhrase(EvidenceModel):
@@ -116,6 +123,11 @@ class CorrectionEvidence(EvidenceModel):
     starting_prepared_text: str = Field(max_length=100_000)
     current_prepared_text: str = Field(max_length=100_000)
     regions: tuple[EvidenceRegion, ...] = Field(max_length=64, strict=False)
+    # Frozen Original -> starting Prepared boundaries for generated wording
+    # subsequently edited by the owner. These never produce save candidates.
+    generated_boundaries: tuple[ComposedSplice, ...] = Field(
+        default=(), max_length=64, strict=False
+    )
     occurrences: tuple[CorrectionOccurrence, ...] = Field(default=(), max_length=64, strict=False)
     requested_phrase_ranges: tuple[RequestedPhrase, ...] = Field(
         default=(), max_length=64, strict=False
@@ -134,8 +146,28 @@ class CorrectionEvidence(EvidenceModel):
 
     @model_validator(mode="after")
     def envelope(self):
-        if sum(len(r.splices) for r in self.regions) > 64:
+        if len(self.regions) + len(self.generated_boundaries) > 64:
+            raise ValueError("too many evidence regions")
+        if sum(len(r.splices) for r in self.regions) + len(self.generated_boundaries) > 64:
             raise ValueError("too many composed splices")
+        previous = None
+        for boundary in self.generated_boundaries:
+            s, t = boundary.source_range, boundary.current_range
+            if (
+                self.binding.base_kind != "generated"
+                or s.end > len(self.original_text)
+                or t.end > len(self.starting_prepared_text)
+                or self.original_text[s.start : s.end]
+                == self.starting_prepared_text[t.start : t.end]
+                or (
+                    previous is not None
+                    and (
+                        s.start < previous.source_range.end or t.start < previous.current_range.end
+                    )
+                )
+            ):
+                raise ValueError("invalid generated boundary")
+            previous = boundary
         if len({o.occurrence_id for o in self.occurrences}) != len(self.occurrences):
             raise ValueError("duplicate occurrence")
         if (
@@ -169,11 +201,19 @@ def _contains(outer, inner):
 
 
 def _accepted_starting_range(evidence, region):
-    """Only revision zero has a supplied full Prepared layer to check against."""
-    if region.source_revision != 0:
+    """Check a captured projection, never infer a location from equal wording."""
+    if region.starting_range is None and region.source_revision != 0:
         raise ValueError("ambiguous_location")
-    _checked_splices(evidence, region)
-    return region.source_range
+    source, offset = _checked_splices(evidence, region)
+    starting = region.starting_range or region.source_range
+    if (
+        starting.end > len(evidence.starting_prepared_text)
+        or evidence.starting_prepared_text[starting.start : starting.end]
+        != source[region.source_range.start - offset : region.source_range.end - offset]
+        or (region.source_revision == 0 and starting != region.source_range)
+    ):
+        raise ValueError("ambiguous_location")
+    return starting
 
 
 def _starting_range(evidence, region):
@@ -306,11 +346,19 @@ def _checked_region(evidence, region):
         # Unlocated owner edits may only use the whole bounded comparison, not
         # client-chosen partitions that evade the per-region alignment limits.
         raise ValueError("ambiguous_location")
-    if region.source_layer != "accepted_source":
+    if region.source_layer != "accepted_source" or region.starting_range is not None:
         generated = region.source_layer == "original"
+        gap_source = (
+            evidence.starting_prepared_text if region.starting_range is not None else source
+        )
+        source_range = (
+            _accepted_starting_range(evidence, region)
+            if region.source_layer == "accepted_source"
+            else region.source_range
+        )
         target = evidence.starting_prepared_text if generated else current
         target_range = _starting_range(evidence, region) if generated else region.current_range
-        peers = []
+        peers = list(evidence.generated_boundaries) if generated else []
         for other in evidence.regions:
             if generated and other.source_layer == "original":
                 peers.append(
@@ -350,22 +398,42 @@ def _checked_region(evidence, region):
                     ComposedSplice(source_range=starting_range, current_range=other.current_range)
                 )
         peers.sort(key=lambda r: r.source_range.start)
-        index = next(i for i, r in enumerate(peers) if r.source_range == region.source_range)
+        if generated:
+            for boundary in evidence.generated_boundaries:
+                i = peers.index(boundary)
+                before = peers[i - 1] if i else None
+                after = peers[i + 1] if i + 1 < len(peers) else None
+                left = before.source_range.end if before else 0
+                target_left = before.current_range.end if before else 0
+                right = after.source_range.start if after else len(source)
+                target_right = after.current_range.start if after else len(target)
+                if (
+                    left > boundary.source_range.start
+                    or target_left > boundary.current_range.start
+                    or right < boundary.source_range.end
+                    or target_right < boundary.current_range.end
+                    or source[left : boundary.source_range.start]
+                    != target[target_left : boundary.current_range.start]
+                    or source[boundary.source_range.end : right]
+                    != target[boundary.current_range.end : target_right]
+                ):
+                    raise ValueError("ambiguous_location")
+        index = next(i for i, r in enumerate(peers) if r.source_range == source_range)
         previous_region = peers[index - 1] if index else None
         next_region = peers[index + 1] if index + 1 < len(peers) else None
         source_left = previous_region.source_range.end if previous_region else 0
         current_left = previous_region.current_range.end if previous_region else 0
-        source_right = next_region.source_range.start if next_region else len(source)
+        source_right = next_region.source_range.start if next_region else len(gap_source)
         current_right = next_region.current_range.start if next_region else len(target)
         if (
             target_range.end > len(target)
-            or source_left > region.source_range.start
+            or source_left > source_range.start
             or current_left > target_range.start
-            or source_right < region.source_range.end
+            or source_right < source_range.end
             or current_right < target_range.end
-            or source[source_left : region.source_range.start]
+            or gap_source[source_left : source_range.start]
             != target[current_left : target_range.start]
-            or source[region.source_range.end : source_right]
+            or gap_source[source_range.end : source_right]
             != target[target_range.end : current_right]
         ):
             raise ValueError("ambiguous_location")

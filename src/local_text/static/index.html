@@ -6,6 +6,7 @@
     <meta name="color-scheme" content="light">
     <title>__PAGE_TITLE__</title>
     <link rel="stylesheet" href="/static/app.css?v=__STATIC_VERSION__">
+    <script src="/static/prepared-editor.js?v=__STATIC_VERSION__" defer></script>
     <script src="/static/app.js?v=__STATIC_VERSION__" defer></script>
   </head>
   <body>
@@ -80,7 +81,6 @@
             <footer class="panel-footer original-panel-footer">
               <span><strong id="original-count">0</strong> characters</span>
               <div class="panel-footer-actions original-retry">
-                <button id="review-original" class="button button-quiet" type="button" title="Select wording in Original first">Review for Personal Corrections</button>
                 <span id="retry-cleanup-state" role="status"></span>
                 <button
                   id="retry-cleanup"
@@ -166,29 +166,9 @@
                   aria-describedby="prepared-inspection-status"
                   autocomplete="off"
                   placeholder="Prepared text appears here."
-                  readonly
                   spellcheck="true"
                 ></textarea>
               </div>
-              <form id="prepared-correction-form" class="prepared-correction-inline" aria-labelledby="prepared-correction-title" hidden>
-                <header class="visually-hidden">
-                  <h3 id="prepared-correction-title">Correct Prepared</h3>
-                  <p>Original stays unchanged. Confirmation runs no processing.</p>
-                </header>
-                <div class="prepared-correction-field">
-                  <label for="intended-prepared">Intended wording</label>
-                  <textarea id="intended-prepared" aria-describedby="prepared-correction-state" autocomplete="off" spellcheck="true"></textarea>
-                </div>
-                <label class="prepared-correction-review-option">
-                  <input id="review-personal-corrections" type="checkbox">
-                  <span>Also review for Personal Corrections<small>Optional. Review comes after confirmation; nothing is saved until you choose Save selected.</small></span>
-                </label>
-                <p id="prepared-correction-state" class="missed-repair-review-state" role="status" aria-live="polite"></p>
-                <div class="missed-repair-actions">
-                  <button id="confirm-prepared" class="button button-primary" type="submit">Use as Prepared and select for copying/delivery</button>
-                  <button id="cancel-prepared-correction" class="button button-quiet" type="button">Cancel</button>
-                </div>
-              </form>
               <section
                 id="smart-repair-review"
                 class="smart-repair-review"
@@ -202,86 +182,33 @@
                   <strong id="smart-repair-summary">0 repairs</strong>
                 </header>
                 <p id="smart-repair-note" class="smart-repair-note">
-                  Select wording or an entry. Edit Original; Keep dismisses a finding.
+                  Edit Prepared for immediate use. Saving corrections is optional.
                 </p>
+                <div class="prepared-review-actions">
+                  <button id="check-corrections" class="button button-quiet" type="button">Check all</button>
+                  <button id="uncheck-corrections" class="button button-quiet" type="button">Uncheck all</button>
+                  <button id="save-corrections" class="button button-primary" type="button" disabled>Save selected corrections</button>
+                  <button id="retry-corrections" class="button button-quiet" type="button" hidden>Retry exact save</button>
+                  <button id="inspect-prepared-approvals" class="button button-quiet" type="button">Inspect saved approvals</button>
+                </div>
+                <p id="prepared-save-state" role="status" aria-live="polite"></p>
+                <details id="prepared-sentences" class="correction-details" hidden>
+                  <summary>Optional sentence evidence</summary>
+                  <p>Load the containing sentences for the first selected correction, or the first correction if none is selected. These are episode-level evidence, not reusable rules. Review each before saving.</p>
+                  <button id="load-sentence-previews" class="button button-quiet" type="button">Load sentence previews</button>
+                  <label><input id="retain-observed-sentence" type="checkbox" disabled> Include observed sentence</label>
+                  <textarea id="observed-sentence" aria-label="Observed sentence" rows="2" disabled></textarea>
+                  <label><input id="retain-intended-sentence" type="checkbox" disabled> Include intended sentence</label>
+                  <textarea id="intended-sentence" aria-label="Intended sentence" rows="2" disabled></textarea>
+                  <p id="sentence-review-state" role="status" aria-live="polite"></p>
+                </details>
                 <ol id="smart-repair-list" aria-label="Findings and applied repairs"></ol>
-              </section>
-              <section id="missed-repair-review" class="missed-repair-inline" aria-labelledby="missed-repair-title" hidden>
-                <form id="missed-repair-form" class="missed-repair-sheet">
-                  <header class="error-sheet-header">
-                    <div>
-                      <h2 id="missed-repair-title">Review Personal Corrections</h2>
-                      <p id="missed-repair-source-note">Choose replacements to remember for future use. Saving never applies wording, changes output, copies or delivers.</p>
-                    </div>
-                    <button id="close-missed-repair" class="dialog-close" type="button" aria-label="Dismiss Personal correction review">×</button>
-                  </header>
-                  <p id="missed-repair-review-state" class="missed-repair-review-state" role="status" aria-live="polite"></p>
-                  <button id="inspect-saved-approvals" class="button button-quiet" type="button">Inspect saved approvals (read only)</button>
-                  <section id="original-review-inputs" class="missed-repair-sentences" hidden>
-                    <div class="missed-repair-sentence">
-                      <label for="selected-original">Selected Original</label>
-                      <textarea id="selected-original" readonly></textarea>
-                    </div>
-                    <div class="missed-repair-sentence">
-                      <label for="original-intended">Intended wording</label>
-                      <textarea id="original-intended" placeholder="Supply what you intended; nothing is prefilled."></textarea>
-                    </div>
-                    <div id="original-review-alternatives"></div>
-                    <button id="derive-original-review" class="button" type="button">Review changes</button>
-                  </section>
-                  <section id="missed-repair-sentences" class="missed-repair-sentences" aria-label="Saved episode sentences">
-                    <div class="missed-repair-sentence">
-                      <div class="missed-repair-field-heading">
-                        <label for="observed-sentence">Starting sentence</label>
-                        <button id="retain-observed-sentence" class="button button-quiet" type="button" data-included="true">Remove from saved episode</button>
-                      </div>
-                      <textarea id="observed-sentence" aria-label="Starting sentence"></textarea>
-                      <div class="missed-repair-field-meta">
-                        <span id="observed-sentence-removed" class="removed-field-state" hidden>Removed — will not be saved</span>
-                        <span id="observed-sentence-count" class="field-count"></span>
-                      </div>
-                    </div>
-                    <div class="missed-repair-sentence">
-                      <div class="missed-repair-field-heading">
-                        <label for="intended-sentence">Intended sentence</label>
-                        <button id="retain-intended-sentence" class="button button-quiet" type="button" data-included="true">Remove from saved episode</button>
-                      </div>
-                      <textarea id="intended-sentence" aria-label="Intended sentence"></textarea>
-                      <div class="missed-repair-field-meta">
-                        <span id="intended-sentence-removed" class="removed-field-state" hidden>Removed — will not be saved</span>
-                        <span id="intended-sentence-count" class="field-count"></span>
-                      </div>
-                    </div>
-                  </section>
-                  <fieldset id="missed-repair-candidates" class="missed-repair-candidates">
-                    <legend>Candidate mappings</legend>
-                    <p>Each row is one independent replacement. Review its reusable phrases (200 characters each). Edits uncheck the row; shared-field edits uncheck all. Select 1–20, or choose Not now.</p>
-                    <ol id="missed-repair-candidate-list"></ol>
-                  </fieldset>
-                  <section id="missed-repair-context-field" class="missed-repair-context-field">
-                    <label for="missed-repair-context">Applicability context <span>Optional · remove by leaving blank</span></label>
-                    <textarea id="missed-repair-context" aria-label="Applicability context" placeholder="When should this wording apply? At most 500 characters."></textarea>
-                  </section>
-                  <section id="missed-repair-saved-result" class="missed-repair-saved-result" hidden aria-labelledby="missed-repair-saved-title">
-                    <h3 id="missed-repair-saved-title">Saved Personal Corrections</h3>
-                    <ul id="missed-repair-saved-mappings"></ul>
-                    <p id="missed-repair-saved-context"></p>
-                  </section>
-                  <div class="missed-repair-actions">
-                    <button id="missed-repair-approval" class="button button-primary" type="button" disabled>Save selected</button>
-                    <button id="dismiss-missed-repair" class="button button-quiet" type="button">Not now</button>
-                  </div>
-                </form>
               </section>
             </div>
             <footer class="panel-footer">
               <span><strong id="prepared-count">0</strong> characters</span>
               <span id="prepared-origin" role="status">No current Prepared</span>
               <span id="prepared-inspection-status" class="visually-hidden" role="status"></span>
-              <div class="panel-footer-actions">
-                <button id="correct-prepared" class="button button-quiet" type="button"
-                  aria-expanded="false" aria-controls="prepared-correction-form" hidden disabled>Correct Prepared</button>
-              </div>
               <span id="model-label">Gemini</span>
             </footer>
           </article>
@@ -292,6 +219,7 @@
             <header class="setup-heading">
               <div>
                 <h2 id="settings-title">Settings</h2>
+                <label><input id="warn-discard" type="checkbox" checked> Warn before discarding Prepared edits</label>
               </div>
             </header>
             <section class="settings-section correction-settings" aria-labelledby="correction-settings-title" hidden>
@@ -457,10 +385,6 @@
         <div class="outgoing-strip">
           <div class="outgoing-summary">
             <span class="outgoing-label">Outgoing</span>
-            <div class="outgoing-selector" role="group" aria-label="Outgoing text source">
-              <button id="select-prepared" type="button" aria-pressed="false">Prepared</button>
-              <button id="select-original" type="button" aria-pressed="true">Original</button>
-            </div>
             <span id="outgoing-kind" class="current-outgoing">Nothing yet</span>
             <button id="copy-outgoing" class="button button-quiet" type="button" disabled>Copy</button>
             <span id="copy-outgoing-state" class="visually-hidden" role="status" aria-live="polite"></span>
