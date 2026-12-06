@@ -14,25 +14,11 @@
 
   const elements = {
     original: document.querySelector("#original-text"),
-    reviewOriginal: document.querySelector("#review-original"),
-    originalReviewInputs: document.querySelector("#original-review-inputs"),
-    selectedOriginal: document.querySelector("#selected-original"),
-    originalIntended: document.querySelector("#original-intended"),
-    originalReviewAlternatives: document.querySelector("#original-review-alternatives"),
-    deriveOriginalReview: document.querySelector("#derive-original-review"),
-    missedRepairSourceNote: document.querySelector("#missed-repair-source-note"),
     preparedHighlights: document.querySelector("#prepared-highlights"),
     preparedInspectionStatus: document.querySelector("#prepared-inspection-status"),
     prepared: document.querySelector("#prepared-text"),
-    correctPrepared: document.querySelector("#correct-prepared"),
     preparedOrigin: document.querySelector("#prepared-origin"),
     preparedDisplay: document.querySelector("#prepared-display"),
-    preparedCorrectionForm: document.querySelector("#prepared-correction-form"),
-    intendedPrepared: document.querySelector("#intended-prepared"),
-    reviewPersonalCorrections: document.querySelector("#review-personal-corrections"),
-    preparedCorrectionState: document.querySelector("#prepared-correction-state"),
-    confirmPrepared: document.querySelector("#confirm-prepared"),
-    cancelPreparedCorrection: document.querySelector("#cancel-prepared-correction"),
     draftPreparationMode: document.querySelector("#draft-preparation-mode"),
     defaultPreparationMode: document.querySelector("#default-preparation-mode"),
     modeSaveState: document.querySelector("#mode-save-state"),
@@ -44,8 +30,6 @@
     originalCount: document.querySelector("#original-count"),
     preparedCount: document.querySelector("#prepared-count"),
     outgoingKind: document.querySelector("#outgoing-kind"),
-    selectPrepared: document.querySelector("#select-prepared"),
-    selectOriginal: document.querySelector("#select-original"),
     copyOutgoing: document.querySelector("#copy-outgoing"),
     copyOutgoingState: document.querySelector("#copy-outgoing-state"),
     publication: document.querySelector("#publication-state"),
@@ -96,28 +80,6 @@
     approvalDetailState: document.querySelector("#approval-detail-state"),
     approvalDetail: document.querySelector("#approval-detail"),
     approvalClose: document.querySelector("#approval-close"),
-    missedRepairReview: document.querySelector("#missed-repair-review"),
-    missedRepairForm: document.querySelector("#missed-repair-form"),
-    closeMissedRepair: document.querySelector("#close-missed-repair"),
-    dismissMissedRepair: document.querySelector("#dismiss-missed-repair"),
-    missedRepairReviewState: document.querySelector("#missed-repair-review-state"),
-    missedRepairSentences: document.querySelector("#missed-repair-sentences"),
-    missedRepairCandidates: document.querySelector("#missed-repair-candidates"),
-    missedRepairCandidateList: document.querySelector("#missed-repair-candidate-list"),
-    retainObservedSentence: document.querySelector("#retain-observed-sentence"),
-    observedSentence: document.querySelector("#observed-sentence"),
-    observedSentenceCount: document.querySelector("#observed-sentence-count"),
-    observedSentenceRemoved: document.querySelector("#observed-sentence-removed"),
-    retainIntendedSentence: document.querySelector("#retain-intended-sentence"),
-    intendedSentence: document.querySelector("#intended-sentence"),
-    intendedSentenceCount: document.querySelector("#intended-sentence-count"),
-    intendedSentenceRemoved: document.querySelector("#intended-sentence-removed"),
-    missedRepairContextField: document.querySelector("#missed-repair-context-field"),
-    missedRepairContext: document.querySelector("#missed-repair-context"),
-    missedRepairApproval: document.querySelector("#missed-repair-approval"),
-    missedRepairSavedResult: document.querySelector("#missed-repair-saved-result"),
-    missedRepairSavedMappings: document.querySelector("#missed-repair-saved-mappings"),
-    missedRepairSavedContext: document.querySelector("#missed-repair-saved-context"),
     targetList: document.querySelector("#target-list"),
     targetAddItem: document.querySelector("#target-add-item"),
     newTarget: document.querySelector("#new-target"),
@@ -168,17 +130,11 @@
   let sideBySideShare = DEFAULT_SIDE_BY_SIDE_SHARE;
   let sidebarCollapsed = false;
   let maximizedPane = null;
-  let originalOutgoingOverride = false;
   let defaultPreparationMode = "conservative";
   let draftPreparationMode = "conservative";
   let draftRevision = 0;
   let passageId = crypto.randomUUID();
   let preparedId = crypto.randomUUID();
-  let confirmationId = null;
-  let preparedCorrectionBinding = null;
-  let preparedCorrectionRevision = null;
-  let preparedCorrectionStartingText = null;
-  let confirmedPreparedRevision = null;
   let draftModeOverridden = false;
   let currentOriginalText = elements.original.value;
   let smartRepairs = [];
@@ -189,13 +145,74 @@
   let preparedGeneration = 0;
   let personalCorrectionProfile = { enabled: false, entries: [] };
   let activePromptVersionId = null;
-  let missedRepairBinding = null;
   let targetRecords = [];
   let selectedTargetId = null;
   let targetDirty = false;
   let targetDraftIsNew = false;
   let targetLocalError = null;
   const errors = { cleanup: null, publication: null };
+
+  const { PreparedEditor, PreparedReview, size: codepointLength, range: textRange,
+    touches: rangesTouch } = window.PreparedEditing;
+  const preparedReview = new PreparedReview({
+    editor: elements.prepared, list: elements.smartRepairList,
+    summary: elements.smartRepairSummary, note: elements.smartRepairNote,
+    highlights: elements.preparedHighlights,
+    getEntries: () => personalCorrectionProfile.entries || [],
+    getFindings: () => smartRepairs.filter(findingCanApply).map(finding => ({
+      key: `finding-${finding.id}`, change_current_range: finding.prepared_span, tone: "amber",
+    })),
+    onConflict: () => loadPersonalCorrections(),
+    onSaved: receipt => {
+      const changed = personalCorrectionProfile.authorization_generation !== receipt.profile.authorization_generation;
+      const entries = new Map(personalCorrectionProfile.entries.map(entry => [entry.id, entry]));
+      receipt.corrections.forEach(entry => entries.set(entry.id, entry));
+      personalCorrectionProfile = { ...personalCorrectionProfile, ...receipt.profile,
+        application_instance_id: receipt.approval.application_instance_id, entries: [...entries.values()] };
+      if (changed) { preparedReview.invalidate(); preparedReview.request(); }
+    },
+    renderExtras: () => renderPreparedFindings(),
+    onLocate: span => {
+      const characters = Array.from(elements.prepared.value);
+      elements.prepared.focus({ preventScroll: true });
+      elements.prepared.setSelectionRange(characters.slice(0, span.start).join("").length,
+        characters.slice(0, span.end).join("").length);
+    },
+    onChange: (edit, delta) => {
+      window.clearTimeout(cleanupTimer);
+      abortActiveRequest();
+      smartRepairs = smartRepairs.filter(finding => {
+        if (finding.kind !== "finding" || !edit || rangesTouch(edit, finding.prepared_span)) return false;
+        if (finding.prepared_span.start > edit.end) {
+          finding.prepared_span = { ...finding.prepared_span,
+            start: finding.prepared_span.start + delta, end: finding.prepared_span.end + delta };
+        }
+        finding.preparedText = elements.prepared.value;
+        return true;
+      });
+      setStatus("prepared");
+      schedulePublication();
+    },
+  });
+
+  function seedPrepared(starting = elements.original.value, repairs = []) {
+    const generated = starting !== elements.original.value;
+    preparedReview.reset(new PreparedEditor(elements.original.value, {
+      review_id: crypto.randomUUID(), passage_id: passageId, original_revision: draftRevision,
+      prepared_id: preparedId, prepared_generation: preparedGeneration, prepared_revision: 0,
+      base_kind: generated ? "generated" : "original_seed",
+    }, starting, repairs.map(repair => ({
+      source_range: textRange(repair.original_span.start, repair.original_span.end),
+      current_range: textRange(repair.prepared_span.start, repair.prepared_span.end),
+    }))));
+    elements.prepared.value = starting;
+    renderCountsAndSelection();
+  }
+
+  function confirmPreparedLoss() {
+    return !preparedReview.model?.dirty || !document.querySelector("#warn-discard").checked
+      || window.confirm("Discard Prepared edits? Cancel keeps editing with the exact current wording and selections.");
+  }
 
   const targetPresets = {
     amp: ["Amp", "Amp", "com.google.Chrome.app.bpgpkfmeagdpdcenbogglipmfkalmple", "synthetic_paste"],
@@ -383,44 +400,7 @@
   }
 
   function renderPreparedHighlights() {
-    const mirror = elements.preparedHighlights;
-    mirror.textContent = "";
-    const marked = maximizedPane === "prepared" ? [] : smartRepairs.filter(
-      (entry) => inspectionLocation(entry)?.editor === elements.prepared,
-    );
-    elements.prepared.dataset.tone = marked.find((entry) => entry.id === selectedSmartRepair)?.tone || "";
-    mirror.hidden = marked.length === 0;
-    elements.preparedInspectionStatus.textContent = marked.length
-      ? `${marked.length} marked entries · underline; double = selected`
-      : "";
-    if (!marked.length) return;
-    const characters = Array.from(elements.prepared.value);
-    // Split at every boundary so overlapping findings never duplicate wording.
-    const boundaries = [...new Set([0, characters.length, ...marked.flatMap(
-      (entry) => [entry.prepared_span.start, entry.prepared_span.end],
-    )])].sort((a, b) => a - b);
-    for (let i = 1; i < boundaries.length; i += 1) {
-      const start = boundaries[i - 1];
-      const end = boundaries[i];
-      const covering = marked.filter(
-        (entry) => entry.prepared_span.start <= start && entry.prepared_span.end >= end,
-      );
-      const segment = document.createElement(covering.length ? "mark" : "span");
-      segment.textContent = characters.slice(start, end).join("");
-      if (covering.length) {
-        const active = covering.find((entry) => entry.id === selectedSmartRepair) || covering[0];
-        segment.className = "inspection-mark";
-        segment.dataset.tone = active.tone;
-        segment.dataset.kind = active.kind;
-        segment.dataset.selected = String(active.id === selectedSmartRepair);
-      }
-      mirror.append(segment);
-    }
-    // A final newline preserves textarea layout for trailing line breaks.
-    const trailing = document.createElement("span");
-    trailing.textContent = "\n";
-    mirror.append(trailing);
-    syncPreparedHighlights();
+    preparedReview.renderHighlights();
   }
 
   // A click locates a marked entry; dragging/copying still uses the real textarea.
@@ -484,6 +464,7 @@
     findings.forEach((finding) => {
       smartRepairs.push({
         kind: "finding", id: ++inspectionSequence,
+        findingId: crypto.randomUUID(), alternativeIds: finding.alternatives.map(() => crypto.randomUUID()),
         original_span: { ...finding.original_span },
         prepared_span: { ...finding.prepared_span }, field: "prepared",
         preparedText: result.prepared_text, generation: result.prepared_generation,
@@ -500,164 +481,50 @@
     ingestFindings(event.detail);
   });
 
-  function smartRepairReviewState() {
-    if (smartRepairs.length) return ["retained", null, null];
-    if (smartRepairResultCurrent) return ["current", null, null];
-    if (!elements.original.value) {
-      return ["empty", "No repairs yet", "Repairs appear after Smart prepares Original."];
-    }
-    if (["waiting", "cleaning"].includes(status)) {
-      return ["pending", "Checking…", "Smart is preparing the current Original."];
-    }
-    if (confirmedPreparedRevision === draftRevision) {
-      return ["confirmed", "No generated repairs", "Prepared is your confirmed wording, not a Smart result."];
-    }
-    if (["error", "timeout"].includes(status)) {
-      return ["unavailable", "No repairs", "Smart did not return a current result, so there is nothing to inspect."];
-    }
-    return ["stale", "No current repairs", "Prepare with Smart to inspect lexical repairs."];
-  }
-
   function renderSmartRepairReview() {
-    // Smart keeps the inspection area in place through every state so the editors do not move.
-    renderPreparedHighlights();
-    const visible = smartRepairs.length > 0 || smartRepairResultCurrent
-      || findingsProcessingStatus !== null || draftPreparationMode === "smart";
-    const [state, summary, note] = smartRepairReviewState();
-    elements.smartRepairReview.hidden = !visible;
-    elements.smartRepairReview.dataset.state = state;
-    elements.smartRepairReview.dataset.findingsStatus = findingsProcessingStatus || "";
-    elements.workspace.classList.toggle("has-smart-repair-review", visible);
-    const scrollTop = elements.smartRepairList.scrollTop;
-    elements.smartRepairList.textContent = "";
-    if (!smartRepairResultCurrent && !smartRepairs.length && findingsProcessingStatus === null) {
-      elements.smartRepairSummary.textContent = summary;
-      elements.smartRepairNote.textContent = note;
-      elements.smartRepairNote.hidden = false;
-      return;
-    }
-
-    const findings = smartRepairs.filter((entry) => entry.kind === "finding").length;
-    const repairs = smartRepairs.length - findings;
-    elements.smartRepairSummary.textContent = smartRepairs.length === 0
-      ? (findingsProcessingStatus === "complete" ? "No findings or repairs"
-        : findingsProcessingStatus === "partial" ? "Findings incomplete"
-          : findingsProcessingStatus === "unavailable" ? "Findings unavailable" : "No lexical repairs")
-      : `${findings} findings · ${repairs} repairs`;
-    const findingsNote = {
-      complete: "Findings processing complete; not exhaustive.",
-      partial: "Findings incomplete: some entries were rejected or exceeded the limit. Prepared remains available.",
-      unavailable: "Findings unavailable. Prepared remains available.",
-    }[findingsProcessingStatus];
-    elements.smartRepairNote.textContent = findingsNote || (smartRepairs.length === 0
-      ? "Smart made no lexical repairs to this draft."
-      : "Choose an alternative to apply it to Original. Keep dismisses a finding.");
-    elements.smartRepairNote.hidden = false;
-    smartRepairs.forEach((repair) => {
-      const item = document.createElement("li");
-      item.className = "inspection-entry";
-      item.dataset.tone = repair.tone;
-      item.dataset.selected = String(repair.id === selectedSmartRepair);
-      const button = document.createElement("button");
-      const details = document.createElement("div");
-      details.className = "inspection-entry-details";
-      const meta = document.createElement("span");
-      const change = document.createElement("span");
-      const original = document.createElement("del");
-      const separator = document.createElement("span");
-      const prepared = document.createElement("ins");
-      button.type = "button";
-      button.className = "smart-repair-item";
-      button.setAttribute("aria-current", String(repair.id === selectedSmartRepair));
-      meta.className = "smart-repair-item-meta";
-      const located = inspectionLocation(repair);
-      const unavailable = repair.kind === "finding" && repair.recheck
-        ? (repair.recheck === "pending" ? "Awaiting recheck" : "Not rechecked")
-        : "Location unavailable";
-      meta.textContent = repair.kind === "finding"
-        ? "Finding"
-        : `Repair · ${repair.operation}`;
-      change.className = "smart-repair-item-change";
-      original.textContent = repair.original_span.text || "∅";
-      original.setAttribute("aria-label", `Original: ${original.textContent}`);
-      separator.textContent = " → ";
-      separator.setAttribute("aria-hidden", "true");
-      prepared.textContent = repair.prepared_span?.text || "∅";
-      prepared.setAttribute("aria-label", `Prepared: ${prepared.textContent}`);
-      if (repair.kind === "finding") {
-        const wording = document.createElement("span");
-        wording.textContent = repair.prepared_span.text;
-        change.append(wording);
-        const optionsLabel = document.createElement("fieldset");
-        optionsLabel.className = "inspection-options";
-        const legend = document.createElement("legend");
-        legend.textContent = repair.alternatives.length
-          ? "Choose to apply to Original:" : "No alternatives offered";
-        optionsLabel.append(legend);
-        details.append(optionsLabel);
-        repair.alternatives.forEach((option, index) => {
-          const suggestion = document.createElement("label");
-          suggestion.className = "inspection-suggestion";
-          const radio = document.createElement("input");
-          radio.type = "radio";
-          radio.name = `inspection-alternative-${repair.id}`;
-          radio.disabled = !findingCanApply(repair);
-          radio.addEventListener("change", () => {
-            if (radio.checked) applyFinding(repair.id, index);
-          });
-          suggestion.append(radio, document.createTextNode(option || "∅ (remove wording)"));
-          suggestion.setAttribute("aria-disabled", String(radio.disabled));
-          optionsLabel.append(suggestion);
-        });
-      } else change.append(original, separator, prepared);
-      const location = document.createElement("p");
-      location.className = "inspection-location";
-      location.textContent = located
-        ? (located.editor === elements.original ? "Original" : "Prepared")
-        : unavailable;
-      location.hidden = Boolean(located);
-      details.append(location);
-      const reason = document.createElement("p");
-      reason.className = "inspection-reason";
-      reason.textContent = repair.kind === "repair"
-        ? `Applied in ${repair.field === "original" ? "Original" : "Prepared"}.`
-        : repair.inspection_reason;
-      reason.title = repair.inspection_reason;
-      details.append(reason);
-      button.append(meta, change);
-      button.addEventListener("click", () => selectSmartRepair(repair.id));
-      item.append(button);
-      if (repair.kind === "finding") {
-        const keep = document.createElement("button");
-        keep.type = "button";
-        keep.className = "button button-quiet inspection-keep";
-        keep.textContent = "Keep";
-        keep.disabled = Boolean(repair.recheck);
-        keep.setAttribute("aria-label", `Keep ${repair.original_span.text}`);
-        keep.addEventListener("click", () => {
-          const index = smartRepairs.findIndex((entry) => entry.id === repair.id);
-          if (index < 0) return;
-          smartRepairs.splice(index, 1);
-          selectedSmartRepair = null;
-          elements.original.setSelectionRange(elements.original.selectionEnd, elements.original.selectionEnd);
-          elements.prepared.setSelectionRange(0, 0);
-          renderSmartRepairReview();
-          const next = elements.smartRepairList.children[index]
-            || elements.smartRepairList.lastElementChild;
-          (next?.querySelector("button") || elements.original).focus({ preventScroll: true });
-        });
-        item.append(keep);
-      }
-      item.append(details);
-      elements.smartRepairList.append(item);
-    });
-    elements.smartRepairList.scrollTop = scrollTop;
+    elements.smartRepairReview.hidden = false;
+    elements.workspace.classList.add("has-smart-repair-review");
+    preparedReview.render();
   }
 
   function findingCanApply(finding) {
-    const span = finding.original_span;
-    return finding.kind === "finding" && Boolean(inspectionLocation(finding))
-      && Array.from(elements.original.value).slice(span.start, span.end).join("") === span.text;
+    const span = finding.prepared_span;
+    return finding.kind === "finding" && !finding.recheck
+      && finding.revision === draftRevision && finding.generation === preparedGeneration
+      && Array.from(elements.prepared.value).slice(span.start, span.end).join("") === span.text;
+  }
+
+  function renderPreparedFindings() {
+    smartRepairs.filter(f => f.kind === "finding").forEach(finding => {
+      const row = document.createElement("li");
+      row.className = "inspection-entry prepared-finding-row";
+      row.dataset.key = `finding-${finding.id}`;
+      row.dataset.selected = String(preparedReview.selected === row.dataset.key);
+      row.dataset.tone = "amber";
+      const check = document.createElement("input"); check.type = "checkbox"; check.disabled = true;
+      check.setAttribute("aria-label", "Unresolved finding cannot be saved");
+      const wording = document.createElement("button"); wording.className = "smart-repair-item";
+      wording.textContent = `Finding · ${finding.prepared_span.text}`;
+      wording.addEventListener("click", () => {
+        if (!findingCanApply(finding)) return;
+        preparedReview.selected = row.dataset.key;
+        preparedReview.render();
+        preparedReview.onLocate(finding.prepared_span);
+      });
+      const details = document.createElement("details");
+      const summary = document.createElement("summary"); summary.textContent = "…";
+      summary.setAttribute("aria-label", "Finding details");
+      details.append(summary, document.createTextNode(finding.inspection_reason));
+      row.append(check, wording, details);
+      finding.alternatives.forEach((alternative, index) => {
+        const accept = document.createElement("button"); accept.className = "button button-quiet";
+        accept.textContent = `Accept: ${alternative || "remove"}`;
+        accept.disabled = !findingCanApply(finding);
+        accept.addEventListener("click", () => applyFinding(finding.id, index));
+        row.append(accept);
+      });
+      elements.smartRepairList.append(row);
+    });
   }
 
   function applyFinding(id, alternativeIndex) {
@@ -666,28 +533,14 @@
       || !Number.isInteger(alternativeIndex)) return;
     const option = finding.alternatives[alternativeIndex];
     if (typeof option !== "string") return;
-    const { start, end } = finding.original_span;
-    const characters = Array.from(elements.original.value);
-    const updated = characters.slice(0, start).join("") + option + characters.slice(end).join("");
-    if (Array.from(updated).length > 100_000) return;
-
-    // Use the normal Original-edit policy, including debounce and correction protections.
-    // Capture the exact edit so repeated wording cannot rebind a different occurrence.
-    originalEditRange = { start, end };
-    smartRepairs.splice(smartRepairs.indexOf(finding), 1);
-    elements.original.value = updated;
-    handleOriginalInput({ isTrusted: false });
-    const repair = {
-      id: ++inspectionSequence, kind: "repair", field: "original", tone: "blue",
-      operation: option ? "replacement" : "removal",
-      original_span: { ...finding.original_span },
-      prepared_span: { start, end: start + Array.from(option).length, text: option },
-      applied_span: { start, end: start + Array.from(option).length, text: option },
-      revision: draftRevision, originalText: updated,
-      inspection_reason: "Applied your chosen alternative to Original.",
-    };
-    smartRepairs.push(repair);
-    selectSmartRepair(repair.id);
+    const span = finding.prepared_span;
+    preparedReview.invalidate(textRange(span.start, span.end), codepointLength(option) - (span.end - span.start));
+    preparedReview.model.edit(span.start, span.end, option, { accepted: {
+      finding_id: finding.findingId, alternative_id: finding.alternativeIds[alternativeIndex],
+    } });
+    elements.prepared.value = preparedReview.model.text;
+    preparedReview.onChange(textRange(span.start, span.end), codepointLength(option) - (span.end - span.start));
+    preparedReview.request();
   }
 
   function selectSmartRepair(queuePosition) {
@@ -695,26 +548,8 @@
     if (!repair) return;
     selectedSmartRepair = queuePosition;
     renderSmartRepairReview();
-    elements.original.setSelectionRange(elements.original.selectionEnd, elements.original.selectionEnd);
-    elements.prepared.setSelectionRange(0, 0);
     const location = inspectionLocation(repair);
-    // CART is presentation-only: retain inspection, but never mark the output.
-    if (!location || maximizedPane === "prepared") {
-      elements.smartRepairList.querySelector('[aria-current="true"]').focus({ preventScroll: true });
-      window.requestAnimationFrame(() => {
-        if (selectedSmartRepair === queuePosition
-          && (!inspectionLocation(repair) || maximizedPane === "prepared")) {
-          elements.original.setSelectionRange(elements.original.selectionEnd, elements.original.selectionEnd);
-          elements.prepared.setSelectionRange(0, 0);
-        }
-      });
-      return;
-    }
-    const { span, editor } = location;
-    const utf16Start = Array.from(editor.value).slice(0, span.start).join("").length;
-    const utf16End = Array.from(editor.value).slice(0, span.end).join("").length;
-    editor.focus({ preventScroll: true });
-    editor.setSelectionRange(utf16Start, utf16End);
+    if (location) preparedReview.onLocate(location.span);
   }
 
   function showSmartRepairResult(repairs) {
@@ -729,559 +564,10 @@
     renderSmartRepairReview();
   }
 
-  function missedRepairIsCurrent(binding) {
-    return binding
-      && binding.postRevision === draftRevision
-      && binding.metadata.passage_id === passageId
-      && (binding.savePayload || !binding.applicationInstanceId
-        || !personalCorrectionProfile.application_instance_id
-        || binding.applicationInstanceId === personalCorrectionProfile.application_instance_id)
-      && (binding.savePayload || binding.authorizationGeneration === undefined
-        || !(binding.authorizationGeneration < personalCorrectionProfile.authorization_generation))
-      && (binding.metadata.source_kind === "original_selection"
-        ? binding.originalText === elements.original.value
-          && Array.from(binding.originalText).slice(
-            binding.metadata.selection_start, binding.metadata.selection_end,
-          ).join("") === binding.preEdit
-        : binding.confirmedGeneration === preparedGeneration
-          && binding.metadata.confirmation_id === confirmationId
-          && confirmedPreparedRevision === draftRevision
-          && binding.postEdit === elements.prepared.value
-          && preparedCorrectionRevision === null);
-  }
-
-  let originalReviewSelection = null;
-
-  function captureOriginalReviewSelection() {
-    const text = elements.original.value;
-    const start = elements.original.selectionStart;
-    const end = elements.original.selectionEnd;
-    // Reject a split surrogate rather than rounding to a different selection.
-    const selectionStart = Array.from(text.slice(0, start)).length;
-    const selectionEnd = Array.from(text.slice(0, end)).length;
-    if (start === end || Array.from(text).slice(0, selectionStart).join("").length !== start
-      || Array.from(text).slice(0, selectionEnd).join("").length !== end) {
-      originalReviewSelection = null;
-      return;
-    }
-    originalReviewSelection = {
-      state: "editing", originalText: text, preEdit: text.slice(start, end), postEdit: "",
-      postRevision: draftRevision,
-      applicationInstanceId: personalCorrectionProfile.application_instance_id,
-      authorizationGeneration: personalCorrectionProfile.authorization_generation,
-      metadata: {
-        correction_contract_version: "personal-correction-v2", source_kind: "original_selection",
-        source_mode: "user_confirmed", prompt_version_id: null,
-        review_id: crypto.randomUUID(), passage_id: passageId, draft_revision: draftRevision,
-        selection_start: selectionStart, selection_end: selectionEnd,
-      },
-    };
-  }
-
-  function openOriginalReview() {
-    const binding = originalReviewSelection;
-    if (!missedRepairIsCurrent(binding)) {
-      elements.retryCleanupState.textContent = "Select nonempty current Original wording before opening review.";
-      return;
-    }
-    // Opening another review retires effects, not a possibly committed save.
-    dismissMissedRepairReview();
-    if (preparedCorrectionRevision !== null) cancelPreparedCorrection();
-    missedRepairBinding = binding;
-    elements.missedRepairReview.hidden = false;
-    elements.originalReviewInputs.hidden = false;
-    elements.originalReviewInputs.querySelectorAll("button, textarea")
-      .forEach((field) => { field.disabled = false; });
-    elements.selectedOriginal.value = binding.preEdit;
-    elements.originalIntended.value = "";
-    elements.missedRepairSourceNote.textContent = "Selected Original is frozen. Supply Intended, then review independent replacements. Saving never applies wording or changes output.";
-    elements.missedRepairReviewState.dataset.state = "editing";
-    elements.missedRepairReviewState.textContent = "Supply Intended wording. Empty Intended proposes a removal, which is not saveable until anchored review is available.";
-    elements.missedRepairSentences.hidden = true;
-    elements.missedRepairCandidates.hidden = true;
-    elements.missedRepairContextField.hidden = true;
-    elements.missedRepairSavedResult.hidden = true;
-    elements.missedRepairApproval.hidden = false;
-    elements.missedRepairApproval.disabled = true;
-    elements.missedRepairCandidateList.textContent = "";
-    elements.dismissMissedRepair.textContent = "Not now";
-    elements.originalReviewAlternatives.replaceChildren();
-    smartRepairs.filter((finding) => finding.kind === "finding"
-      && finding.original_span.start === binding.metadata.selection_start
-      && finding.original_span.end === binding.metadata.selection_end
-      && findingCanApply(finding)).forEach((finding) => {
-      finding.alternatives.forEach((alternative) => {
-        const adopt = document.createElement("button");
-        adopt.type = "button";
-        adopt.className = "button button-quiet";
-        adopt.textContent = `Use as Intended: ${alternative || "∅ (remove wording)"}`;
-        adopt.addEventListener("click", () => {
-          const current = missedRepairBinding;
-          if (!current || current.state === "stale" || current.savePayload
-            || !missedRepairIsCurrent(current) || !smartRepairs.includes(finding)
-            || !findingCanApply(finding)
-            || finding.original_span.start !== binding.metadata.selection_start
-            || finding.original_span.end !== binding.metadata.selection_end) return;
-          elements.originalIntended.value = alternative;
-          resetOriginalIntendedReview();
-        });
-        elements.originalReviewAlternatives.append(adopt);
-      });
-    });
-    originalReviewSelection = null;
-    elements.originalIntended.focus();
-  }
-
-  function resetOriginalIntendedReview() {
-    const binding = missedRepairBinding;
-    if (!binding || binding.savePayload || !missedRepairIsCurrent(binding)) return;
-    // A changed Intended supersedes the entire candidate request, including late responses.
-    missedRepairBinding = {...binding, state: "editing", metadata: {
-      ...binding.metadata, review_id: crypto.randomUUID(),
-    }};
-    elements.missedRepairCandidateList.textContent = "";
-    elements.missedRepairSentences.hidden = true;
-    elements.missedRepairCandidates.hidden = true;
-    elements.missedRepairContextField.hidden = true;
-    elements.missedRepairApproval.disabled = true;
-    elements.missedRepairReviewState.dataset.state = "editing";
-    elements.missedRepairReviewState.textContent = "Intended changed. Review changes again; nothing is selected or saved.";
-  }
-
-  function markMissedRepairStale(reason) {
-    if (!missedRepairBinding) return;
-    if (["editing", "loading", "reviewing", "saving", "stale"].includes(missedRepairBinding.state)) {
-      missedRepairBinding.state = "stale";
-      elements.missedRepairReviewState.dataset.state = "stale";
-      elements.missedRepairReviewState.textContent = missedRepairBinding.savePayload
-        ? `${reason} Approval ${missedRepairBinding.approvalId} may already be saved; reconcile before saving again.`
-        : reason;
-      elements.missedRepairApproval.disabled = true;
-      elements.missedRepairApproval.textContent = "Save selected";
-      elements.originalReviewInputs.querySelectorAll("button, textarea:not([readonly])")
-        .forEach((field) => { field.disabled = true; });
-    } else {
-      missedRepairBinding = null;
-    }
-  }
-
-  function updateSentenceLimitState() {
-    const fields = [
-      [elements.retainObservedSentence, elements.observedSentence, elements.observedSentenceCount,
-        elements.observedSentenceRemoved],
-      [elements.retainIntendedSentence, elements.intendedSentence, elements.intendedSentenceCount,
-        elements.intendedSentenceRemoved],
-    ];
-    let overLimit = false;
-    fields.forEach(([retained, field, count, removed]) => {
-      const included = retained.dataset.included === "true";
-      field.disabled = !included || Boolean(missedRepairBinding?.savePayload)
-        || missedRepairBinding?.state === "stale";
-      retained.textContent = included ? "Remove from saved episode" : "Include in saved episode";
-      removed.hidden = included;
-      const length = Array.from(field.value).length;
-      const fieldOverLimit = included && length > 500;
-      overLimit ||= fieldOverLimit;
-      field.classList.toggle("is-over-limit", fieldOverLimit);
-      count.textContent = included ? `${length} / 500 characters` : "";
-      count.classList.toggle("is-over-limit", fieldOverLimit);
-    });
-    if (missedRepairBinding?.state === "reviewing") {
-      elements.missedRepairReviewState.dataset.state = overLimit ? "error" : "ready";
-      elements.missedRepairReviewState.textContent = overLimit
-        ? "Shorten or remove each sentence over 500 characters before saving."
-        : `Source: ${missedRepairBinding.metadata.source_kind === "original_selection"
-          ? "Selected Original → Intended" : "starting Prepared → user-confirmed Prepared"}. Select 1–20 independent replacements. Additions and removals are unsaveable until anchored review is available. Saving never applies wording.`;
-    }
-    updateMissedRepairApprovalState();
-  }
-
-  function unselectMissedRepairCandidates() {
-    if (missedRepairBinding?.savePayload) return;
-    elements.missedRepairCandidateList.querySelectorAll('input[type="checkbox"]')
-      .forEach((field) => { field.checked = false; });
-  }
-
-  function selectedMissedRepairMappings() {
-    return Array.from(elements.missedRepairCandidateList.children)
-      .filter((item) => item.children[0].checked)
-      .map((item) => ({
-        operation: "replacement",
-        reusable_before_text: item.children[1].children[1].value,
-        reusable_intended_text: item.children[3].children[1].value,
-        before_change_span: {start: 0, end: Array.from(item.children[1].children[1].value).length},
-        after_change_span: {start: 0, end: Array.from(item.children[3].children[1].value).length},
-        ...(missedRepairBinding?.metadata.source_kind === "original_selection" ? {
-          source_start: Number(item.dataset.sourceStart),
-          source_end: Number(item.dataset.sourceEnd),
-        } : {}),
-      }));
-  }
-
   function validPersonalCorrectionText(value, maximum) {
     const length = Array.from(value).length;
     return Boolean(value.trim()) && length <= maximum
       && !/[\p{Cc}\p{Cs}]/u.test(value);
-  }
-
-  function updateMissedRepairApprovalState() {
-    const mappings = selectedMissedRepairMappings();
-    const sentencesValid = [
-      [elements.retainObservedSentence, elements.observedSentence],
-      [elements.retainIntendedSentence, elements.intendedSentence],
-    ].every(([toggle, field]) => (
-      toggle.dataset.included !== "true" || validPersonalCorrectionText(field.value, 500)
-    ));
-    const contextValid = !elements.missedRepairContext.value.trim()
-      || validPersonalCorrectionText(elements.missedRepairContext.value, 500);
-    const sourceMismatch = missedRepairBinding?.metadata.source_kind === "original_selection"
-      && mappings.some((mapping) => Array.from(missedRepairBinding.originalText).slice(
-        mapping.source_start, mapping.source_end,
-      ).join("") !== mapping.reusable_before_text);
-    const mappingValid = !sourceMismatch && mappings.length > 0 && mappings.length <= 20 && mappings.every((mapping) => (
-      validPersonalCorrectionText(mapping.reusable_before_text, 200)
-      && validPersonalCorrectionText(mapping.reusable_intended_text, 200)
-      && mapping.reusable_before_text !== mapping.reusable_intended_text
-    ));
-    const selectedKeys = Array.from(elements.missedRepairCandidateList.children)
-      .filter((item) => item.children[0].checked && item.dataset.identityKey)
-      .map((item) => item.dataset.identityKey);
-    const representationsConflict = new Set(selectedKeys).size !== selectedKeys.length;
-    const ready = missedRepairBinding?.state === "reviewing"
-      && missedRepairIsCurrent(missedRepairBinding)
-      && sentencesValid && contextValid && mappingValid && !representationsConflict;
-    elements.missedRepairApproval.disabled = !ready;
-    if (missedRepairBinding?.state === "reviewing" && !missedRepairBinding.saveFailed) {
-      elements.missedRepairApproval.textContent = "Save selected";
-      if (sourceMismatch) {
-        elements.missedRepairReviewState.dataset.state = "error";
-        elements.missedRepairReviewState.textContent = "The reusable before phrase must match its frozen Selected Original range. Restore it, or open a new review for a different selection.";
-      }
-      if (representationsConflict || mappings.length > 20) {
-        elements.missedRepairReviewState.dataset.state = "error";
-        elements.missedRepairReviewState.textContent = representationsConflict
-          ? "Equivalent mappings have different representations. Choose one representation explicitly; uncheck the others."
-          : `${mappings.length} selected. Select at most 20; all candidates remain visible.`;
-      }
-      if (mappings.some((mapping) => (
-        mapping.reusable_before_text === mapping.reusable_intended_text
-      ))) {
-        elements.missedRepairReviewState.dataset.state = "error";
-        elements.missedRepairReviewState.textContent = "Each selected replacement needs different before and intended phrases. Edit it or uncheck it.";
-      }
-    }
-  }
-
-  function renderMissedRepairCandidates(candidates) {
-    elements.missedRepairCandidateList.textContent = "";
-    const unique = new Map();
-    candidates.forEach((candidate) => {
-      const key = JSON.stringify([candidate.operation, candidate.original_span.text, candidate.prepared_span.text]);
-      if (unique.has(key)) unique.get(key).occurrences += 1;
-      else unique.set(key, {...candidate, occurrences: 1});
-    });
-    unique.forEach((candidate) => {
-      const item = document.createElement("li");
-      const selected = document.createElement("input");
-      const observedField = document.createElement("label");
-      const observedLabel = document.createElement("span");
-      const observed = document.createElement("input");
-      const arrow = document.createElement("span");
-      const intendedField = document.createElement("label");
-      const intendedLabel = document.createElement("span");
-      const intended = document.createElement("input");
-      item.className = "missed-repair-candidate";
-      selected.type = "checkbox";
-      selected.checked = false;
-      selected.setAttribute("aria-label", `Select ${candidate.operation} ${candidate.queue_position}`);
-      observedField.className = "missed-repair-mapping-field";
-      observedLabel.textContent = `Replacement ${candidate.queue_position} · Reusable before phrase`;
-      if (candidate.occurrences > 1) {
-        observedLabel.textContent += ` · ${candidate.occurrences} identical occurrences, one mapping`;
-      }
-      observed.type = "text";
-      observed.value = candidate.original_span.text;
-      observed.placeholder = "No observed text";
-      observed.setAttribute("aria-label", `Observed text for ${candidate.operation} ${candidate.queue_position}`);
-      arrow.textContent = "→";
-      arrow.className = "missed-repair-mapping-arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      intendedField.className = "missed-repair-mapping-field";
-      intendedLabel.textContent = "Reusable intended phrase";
-      intended.type = "text";
-      intended.value = candidate.prepared_span.text;
-      intended.placeholder = "No intended text";
-      intended.setAttribute("aria-label", `Intended text for ${candidate.operation} ${candidate.queue_position}`);
-      observedField.append(observedLabel, observed);
-      intendedField.append(intendedLabel, intended);
-      item.dataset.operation = candidate.operation;
-      item.dataset.identityKey = JSON.stringify(candidate.identity_key);
-      if (missedRepairBinding.metadata.source_kind === "original_selection") {
-        item.dataset.sourceStart = missedRepairBinding.metadata.selection_start + candidate.original_span.start;
-        item.dataset.sourceEnd = missedRepairBinding.metadata.selection_start + candidate.original_span.end;
-      }
-      if (candidate.operation !== "replacement") {
-        selected.disabled = true;
-        observed.disabled = true;
-        intended.disabled = true;
-        observedLabel.textContent = `${candidate.operation} ${candidate.queue_position} · Not saveable until anchored review is available`;
-      }
-      item.append(selected, observedField, arrow, intendedField);
-      selected.addEventListener("change", updateSentenceLimitState);
-      [observed, intended].forEach((field) => field.addEventListener("input", () => {
-        selected.checked = false;
-        // Edited display text is independently classified/normalized by the server.
-        delete item.dataset.identityKey;
-        updateSentenceLimitState();
-      }));
-      elements.missedRepairCandidateList.append(item);
-    });
-  }
-
-  async function openMissedRepairReview() {
-    if (!missedRepairIsCurrent(missedRepairBinding)) return;
-    const binding = missedRepairBinding;
-    binding.state = "loading";
-    elements.missedRepairCandidateList.textContent = "";
-    elements.missedRepairSentences.hidden = true;
-    elements.missedRepairCandidates.hidden = true;
-    elements.missedRepairContextField.hidden = true;
-    elements.missedRepairSavedResult.hidden = true;
-    elements.missedRepairApproval.hidden = false;
-    elements.missedRepairApproval.disabled = true;
-    elements.missedRepairApproval.textContent = "Save selected";
-    elements.dismissMissedRepair.textContent = "Not now";
-    elements.missedRepairReviewState.dataset.state = "loading";
-    elements.missedRepairReviewState.textContent = "Deriving correction candidates…";
-    elements.missedRepairReview.hidden = false;
-    elements.originalReviewInputs.hidden = binding.metadata.source_kind !== "original_selection";
-    elements.missedRepairSourceNote.textContent = binding.metadata.source_kind === "original_selection"
-      ? "Selected Original is frozen for this review. Saving remembers selected replacements; it does not apply wording or change any output."
-      : "Your corrected Prepared is ready. Choose replacements to remember; saving or dismissing never changes Prepared.";
-    elements.closeMissedRepair.focus();
-    try {
-      if ([binding.preEdit, binding.postEdit].some((text) => Array.from(text).length > 100000)) {
-        throw new Error("Source revision exceeds the transient review bound");
-      }
-      const response = await fetch("/api/personal-corrections/candidates", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          before_text: binding.preEdit,
-          after_text: binding.postEdit,
-          ...(binding.metadata.source_kind === "original_selection"
-            ? {original_text: binding.originalText} : {}),
-          ...binding.metadata,
-        }),
-      });
-      if (!response.ok) throw await safeHttpError(response, "Correction candidate review");
-      const result = await readJson(response, "Correction candidate review");
-      if (
-        binding !== missedRepairBinding
-        || binding.state !== "loading"
-        || !missedRepairIsCurrent(binding)
-      ) {
-        if (binding === missedRepairBinding) markMissedRepairStale("This review is stale because the draft changed.");
-        return;
-      }
-      if (
-        !result || !validateSmartRepairs(result.candidates, binding.preEdit, binding.postEdit)
-        || result.candidates.some((candidate) => !Array.isArray(candidate.identity_key)
-          || candidate.identity_key.length !== 2
-          || candidate.identity_key.some((key) => typeof key !== "string"))
-        || Object.entries(binding.metadata).some(([key, value]) => result[key] !== value)
-        || typeof result.application_instance_id !== "string"
-        || !Number.isSafeInteger(result.expected_authorization_generation)
-        || result.expected_authorization_generation < 0
-        || typeof result.observed_sentence !== "string"
-        || typeof result.intended_sentence !== "string"
-        || !["string", "object"].includes(typeof result.applicability_context)
-      ) throw malformedResponseError("Correction candidate review", response.status);
-      const knownInstance = binding.applicationInstanceId || personalCorrectionProfile.application_instance_id;
-      if (knownInstance && result.application_instance_id !== knownInstance) {
-        markMissedRepairStale("The application restarted. Reload before opening a new review.");
-        return;
-      }
-      binding.state = "reviewing";
-      binding.applicationInstanceId = result.application_instance_id;
-      binding.authorizationGeneration = result.expected_authorization_generation;
-      if (!missedRepairIsCurrent(binding)) {
-        markMissedRepairStale("Personal Corrections changed. Open a new review before saving.");
-        return;
-      }
-      binding.approvalId = crypto.randomUUID();
-      binding.saveFailed = false;
-      renderMissedRepairCandidates(result.candidates);
-      elements.retainObservedSentence.dataset.included = "true";
-      elements.observedSentence.value = result.observed_sentence;
-      elements.retainIntendedSentence.dataset.included = "true";
-      elements.intendedSentence.value = result.intended_sentence;
-      elements.missedRepairContext.value = result.applicability_context || "";
-      elements.missedRepairContext.disabled = false;
-      elements.retainObservedSentence.disabled = false;
-      elements.retainIntendedSentence.disabled = false;
-      elements.missedRepairSavedResult.hidden = true;
-      elements.missedRepairSentences.hidden = false;
-      elements.missedRepairCandidates.hidden = false;
-      elements.missedRepairContextField.hidden = false;
-      elements.missedRepairApproval.hidden = false;
-      elements.dismissMissedRepair.textContent = "Not now";
-      updateSentenceLimitState();
-    } catch (error) {
-      if (binding !== missedRepairBinding || binding.state === "stale") return;
-      if (!missedRepairIsCurrent(binding)) {
-        markMissedRepairStale("This review is stale because the draft changed.");
-        return;
-      }
-      if (["personal_correction_version_conflict", "authorization_changed"].includes(error?.code)) {
-        markMissedRepairStale("Reload and inspect saved approvals read-only. Do not rebuild this request or save it with a new UUID.");
-        return;
-      }
-      if (error?.code === "stale_personal_correction_result") {
-        markMissedRepairStale("This review is stale because the prompt version changed.");
-        return;
-      }
-      missedRepairBinding = null;
-      elements.missedRepairReviewState.dataset.state = "error";
-      elements.missedRepairReviewState.textContent = (
-        "Correction candidates could not be derived. Original, Prepared and Outgoing remain intact. Open a new review to try again."
-      );
-      elements.missedRepairApproval.disabled = true;
-    }
-  }
-
-  function dismissMissedRepairReview() {
-    missedRepairBinding = null;
-    elements.missedRepairReview.hidden = true;
-  }
-
-  function toggleMissedRepairSentence(toggle) {
-    if (!["reviewing"].includes(missedRepairBinding?.state)) return;
-    unselectMissedRepairCandidates();
-    toggle.dataset.included = String(toggle.dataset.included !== "true");
-    updateSentenceLimitState();
-  }
-
-  async function saveMissedRepairReview() {
-    const binding = missedRepairBinding;
-    const retrying = Boolean(binding?.savePayload);
-    const mappings = selectedMissedRepairMappings();
-    if (
-      !binding || binding.state !== "reviewing" || !mappings.length
-      || !missedRepairIsCurrent(binding)
-      || elements.missedRepairApproval.disabled
-    ) {
-      markMissedRepairStale("This review is stale because the draft changed.");
-      return;
-    }
-    binding.state = "saving";
-    binding.saveFailed = false;
-    elements.missedRepairReviewState.dataset.state = "saving";
-    elements.missedRepairReviewState.textContent = "Saving Personal Correction…";
-    elements.missedRepairApproval.disabled = true;
-    elements.missedRepairApproval.textContent = "Saving…";
-    // A retry must resubmit the exact approval, even if the first response was lost.
-    binding.savePayload ||= JSON.stringify({
-      approval_id: binding.approvalId,
-      ...binding.metadata,
-      application_instance_id: binding.applicationInstanceId,
-      expected_authorization_generation: binding.authorizationGeneration,
-      observed_sentence: elements.retainObservedSentence.dataset.included === "true"
-        ? elements.observedSentence.value : null,
-      intended_sentence: elements.retainIntendedSentence.dataset.included === "true"
-        ? elements.intendedSentence.value : null,
-      applicability_context: elements.missedRepairContext.value || null,
-      mappings,
-    });
-    elements.missedRepairForm.querySelectorAll("input, textarea").forEach((field) => {
-      field.disabled = true;
-    });
-    elements.retainObservedSentence.disabled = true;
-    elements.retainIntendedSentence.disabled = true;
-    try {
-      const response = await fetch("/api/personal-corrections/episodes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: binding.savePayload,
-      });
-      if (!response.ok) throw await safeHttpError(response, "Personal Correction approval");
-      const result = await readJson(response, "Personal Correction approval");
-      if (binding !== missedRepairBinding || binding.state === "stale") return;
-      if (!missedRepairIsCurrent(binding)) {
-        markMissedRepairStale("This review is stale because the draft changed.");
-        return;
-      }
-      if (result?.approval?.approval_id !== binding.approvalId
-        || result.approval.review_id !== binding.metadata.review_id
-        || !Array.isArray(result.approval.mappings) || !result.approval.mappings.length) {
-        throw malformedResponseError("Personal Correction approval", response.status);
-      }
-      binding.state = "saved";
-      elements.originalReviewInputs.hidden = true;
-      elements.missedRepairReviewState.dataset.state = "saved";
-      elements.missedRepairReviewState.textContent = "Selected Personal Corrections saved. Original, Prepared and Outgoing are unchanged.";
-      elements.missedRepairSavedMappings.replaceChildren(...result.approval.mappings.map((mapping) => {
-        const item = document.createElement("li");
-        item.textContent = `${mapping.reusable_before_text} → ${mapping.reusable_intended_text}`;
-        return item;
-      }));
-      const savedContext = JSON.parse(binding.savePayload).applicability_context;
-      elements.missedRepairSavedContext.textContent = savedContext
-        ? `Applies when: ${savedContext}` : "No applicability context saved.";
-      elements.missedRepairSentences.hidden = true;
-      elements.missedRepairCandidates.hidden = true;
-      elements.missedRepairContextField.hidden = true;
-      elements.missedRepairSavedResult.hidden = false;
-      elements.missedRepairApproval.hidden = true;
-      elements.dismissMissedRepair.textContent = "Close";
-    } catch (error) {
-      if (binding !== missedRepairBinding || binding.state === "stale") return;
-      if (!missedRepairIsCurrent(binding)) {
-        markMissedRepairStale("This review is stale because the draft changed.");
-        return;
-      }
-      if (["personal_correction_version_conflict", "authorization_changed"].includes(error?.code)) {
-        markMissedRepairStale("Reload and inspect saved approvals read-only. Do not rebuild this request or save it with a new UUID.");
-        return;
-      }
-      if (error?.code === "stale_personal_correction_result") {
-        markMissedRepairStale("This review is stale because the prompt version changed.");
-        return;
-      }
-      if (!retrying && error?.httpStatus === 422 && [
-        "invalid_personal_correction_request", "invalid_personal_correction",
-      ].includes(error.code)) {
-        // Validation rejected this first attempt without writing. Changed wording
-        // must get a new approval UUID; uncertain attempts must stay frozen.
-        binding.savePayload = null;
-        if (!missedRepairIsCurrent(binding)) {
-          markMissedRepairStale("Personal Corrections changed. Open a new review before saving.");
-          return;
-        }
-        binding.approvalId = crypto.randomUUID();
-        binding.state = "reviewing";
-        elements.missedRepairForm.querySelectorAll("input, textarea").forEach((field) => {
-          field.disabled = false;
-        });
-        elements.missedRepairCandidateList.querySelectorAll('li:not([data-operation="replacement"]) input')
-          .forEach((field) => { field.disabled = true; });
-        elements.retainObservedSentence.disabled = false;
-        elements.retainIntendedSentence.disabled = false;
-        unselectMissedRepairCandidates();
-        updateSentenceLimitState();
-        elements.missedRepairReviewState.dataset.state = "error";
-        elements.missedRepairReviewState.textContent = "Nothing was saved. Review the before and intended phrases: each pair must contain one replacement, and selected pairs must be distinct. Check sentence and context limits, then select again.";
-        elements.missedRepairReviewState.scrollIntoView({ block: "nearest" });
-        return;
-      }
-      binding.state = "reviewing";
-      binding.saveFailed = true;
-      elements.missedRepairReviewState.dataset.state = "error";
-      elements.missedRepairReviewState.textContent = `Save outcome is unknown. Prepared is intact. Retry the identical frozen batch while current, or reconcile approval ${binding.approvalId}; dismissal cannot undo a commit.`;
-      elements.missedRepairApproval.textContent = "Retry Save selected";
-      updateMissedRepairApprovalState();
-      elements.missedRepairReviewState.scrollIntoView({ block: "nearest" });
-    }
   }
 
   function renderCorrectionMode() {
@@ -1401,83 +687,22 @@
   }
 
   function preparedIsCurrent() {
-    return Boolean(elements.original.value)
-      && (status === "prepared" || status === "unchanged")
-      && Boolean(elements.prepared.value);
+    return preparedReview.model?.original === elements.original.value;
   }
 
   function manualPreparationProtected() {
-    return preparedCorrectionRevision !== null || confirmedPreparedRevision === draftRevision;
-  }
-
-  function renderPreparedCorrection() {
-    const stale = preparedCorrectionRevision !== draftRevision;
-    const empty = !elements.intendedPrepared.value.trim();
-    elements.confirmPrepared.disabled = stale || empty;
-    elements.preparedCorrectionState.textContent = stale
-      ? "Original changed. Cancel and reopen Correct Prepared for the current Original."
-      : empty
-        ? "Intended wording is required; empty or whitespace-only text cannot be confirmed."
-        : "Confirmation preserves your exact wording. Copying or delivery is a separate action.";
-  }
-
-  function cancelPreparedCorrection() {
-    preparedCorrectionRevision = null;
-    preparedCorrectionStartingText = null;
-    elements.preparedCorrectionForm.hidden = true;
-    elements.preparedDisplay.hidden = false;
-    elements.correctPrepared.setAttribute("aria-expanded", "false");
-    elements.intendedPrepared.value = "";
-    elements.retryCleanupState.textContent = "";
-    renderCountsAndSelection();
-  }
-
-  function openPreparedCorrection() {
-    if (!preparedIsCurrent() || preparedCorrectionRevision !== null) return;
-    dismissMissedRepairReview();
-    const startingText = elements.prepared.value;
-    window.clearTimeout(cleanupTimer);
-    cleanupTimer = null;
-    abortActiveRequest();
-    markMissedRepairStale("This review was superseded by a new correction.");
-    preparedCorrectionRevision = draftRevision;
-    preparedCorrectionStartingText = startingText;
-    preparedCorrectionBinding = {prepared_id: preparedId, prepared_generation: preparedGeneration};
-    elements.reviewPersonalCorrections.checked = false;
-    elements.intendedPrepared.value = startingText;
-    if (["waiting", "cleaning"].includes(status)) setStatus("stale");
-    renderPreparedCorrection();
-    elements.preparedDisplay.hidden = true;
-    elements.preparedCorrectionForm.hidden = false;
-    elements.correctPrepared.setAttribute("aria-expanded", "true");
-    elements.intendedPrepared.focus();
-    schedulePublication();
+    return Boolean(preparedReview.model?.dirty);
   }
 
   function fallbackLabel() {
-    if (!elements.original.value) return "Nothing yet";
-    if (originalOutgoingOverride) return "Using Original — Selected for this draft";
-    if (preparedIsCurrent() && confirmedPreparedRevision === draftRevision) {
-      return "Using Prepared — User-confirmed";
-    }
-    if (preparedIsCurrent()) return status === "unchanged"
-      ? "Using Prepared — Result unchanged"
-      : "Using Prepared";
-    return {
-      waiting: "Using Original — Replacement Prepared pending",
-      cleaning: "Using Original — Cleanup in progress",
-      disabled: "Using Original — Cleanup disabled",
-      timeout: "Using Original",
-      error: "Using Original",
-    }[status] || "Using Original — Prepared unavailable";
+    return elements.prepared.value ? "Using Prepared" : "Prepared is empty";
   }
 
   function selectedOutgoingState() {
     const originalText = elements.original.value;
     const preparedText = elements.prepared.value;
-    const usePrepared = !originalOutgoingOverride && preparedIsCurrent();
-    const outgoingText = usePrepared ? preparedText : originalText;
-    const outgoingKind = outgoingText ? (usePrepared ? "prepared" : "original") : "empty";
+    const outgoingText = preparedText;
+    const outgoingKind = outgoingText ? "prepared" : "empty";
 
     return {
       cleanup_enabled: draftPreparationMode !== "off",
@@ -1493,16 +718,10 @@
   function renderCountsAndSelection() {
     elements.originalCount.textContent = String(elements.original.value.length);
     elements.preparedCount.textContent = String(elements.prepared.value.length);
-    const usePrepared = selectedOutgoingState().outgoing_kind === "prepared";
-    elements.selectPrepared.disabled = !preparedIsCurrent();
-    elements.selectPrepared.setAttribute("aria-pressed", String(usePrepared));
-    elements.selectOriginal.setAttribute("aria-pressed", String(!usePrepared));
     elements.outgoingKind.textContent = fallbackLabel();
     elements.copyOutgoing.disabled = !selectedOutgoingState().outgoing_text;
-    elements.correctPrepared.hidden = !preparedIsCurrent();
-    elements.correctPrepared.disabled = !preparedIsCurrent();
     elements.preparedOrigin.textContent = preparedIsCurrent()
-      ? confirmedPreparedRevision === draftRevision ? "User-confirmed" : "Generated"
+      ? preparedReview.model.dirty ? "Owner edited" : preparedReview.model.binding.base_kind === "generated" ? "Generated" : "Whole Original seed"
       : "No current Prepared";
   }
 
@@ -1818,9 +1037,6 @@
         ? "Retry is available only after preparation fails with preparation enabled."
         : "";
     elements.retryCleanupState.textContent = explanation;
-    if (preparedCorrectionRevision !== null) {
-      elements.preparedCorrectionState.textContent = explanation;
-    }
     if (explanation) return;
     return runCleanup();
   }
@@ -1829,9 +1045,6 @@
     if (manualPreparationProtected()) return;
     window.clearTimeout(cleanupTimer);
     cleanupTimer = null;
-    if (missedRepairBinding?.metadata.source_kind !== "original_selection") {
-      markMissedRepairStale("This review is stale because cleanup was run again.");
-    }
     abortActiveRequest();
     setCleanupError(null);
     clearCleanupAttempts();
@@ -1841,13 +1054,13 @@
     const requestDraftRevision = draftRevision;
     const correctionMode = effectiveCorrectionMode();
     if (!originalText.trim()) {
-      elements.prepared.value = originalText;
+      seedPrepared(originalText);
       setStatus("unchanged");
       schedulePublication();
       return;
     }
     if (draftPreparationMode === "off") {
-      elements.prepared.value = "";
+      seedPrepared();
       setStatus("disabled");
       schedulePublication();
       return;
@@ -1885,7 +1098,7 @@
           || originalText !== elements.original.value
           || correctionMode !== effectiveCorrectionMode()
         ) return;
-        elements.prepared.value = originalText;
+        seedPrepared(originalText);
         setStatus("error");
         setCleanupError(error);
         restoreOriginalSelection(selection);
@@ -1905,14 +1118,15 @@
           result.lexical_repairs, originalText, result.prepared_text,
         ))
       ) {
-        elements.prepared.value = originalText;
+        seedPrepared(originalText);
         setStatus("error");
         setCleanupError(malformedResponseError("Cleanup", response.status));
         restoreOriginalSelection(selection);
         return;
       }
 
-      elements.prepared.value = result.prepared_text;
+      seedPrepared(["prepared", "unchanged"].includes(result.status) ? result.prepared_text : originalText,
+        Array.isArray(result.lexical_repairs) ? result.lexical_repairs : []);
       renderCleanupAttempts(result);
       const statusMap = {
         prepared: "prepared",
@@ -1970,7 +1184,7 @@
         || originalText !== elements.original.value
         || correctionMode !== effectiveCorrectionMode()
       ) return;
-      elements.prepared.value = originalText;
+      seedPrepared(originalText);
       setStatus("error");
       if (error.name !== "AbortError") {
         setCleanupError(error?.code ? error : networkError("Cleanup"));
@@ -1992,7 +1206,7 @@
     clearCleanupAttempts();
     invalidateSmartRepairReview(draftPreparationMode === "off" ? "not-rechecked" : "pending");
     if (draftPreparationMode === "off") {
-      elements.prepared.value = "";
+      seedPrepared();
       setStatus("disabled");
       schedulePublication();
       return;
@@ -2057,6 +1271,7 @@
   }
 
   function replayOriginalHistory(redo) {
+    if (!confirmPreparedLoss()) return;
     const from = redo ? originalRedo : originalUndo;
     const to = redo ? originalUndo : originalRedo;
     originalComposition = null;
@@ -2113,16 +1328,8 @@
     originalEditRange = null;
     if (originalChanged || replacedAll) {
       draftRevision += 1;
+      if (replacedAll) passageId = crypto.randomUUID();
       elements.original.dataset.revision = String(draftRevision);
-      if (confirmedPreparedRevision !== null || preparedCorrectionRevision !== null) {
-        confirmedPreparedRevision = null;
-        elements.prepared.value = "";
-        originalOutgoingOverride = false;
-        setStatus("stale");
-        invalidateSmartRepairReview();
-        if (preparedCorrectionRevision !== null) renderPreparedCorrection();
-        schedulePublication();
-      }
     }
     if (replacedAll) {
       draftPreparationMode = defaultPreparationMode;
@@ -2134,11 +1341,13 @@
     } else if (!currentOriginalText && elements.original.value && !draftModeOverridden) {
       draftPreparationMode = defaultPreparationMode;
     }
-    if (originalChanged || replacedAll) {
-      markMissedRepairStale("This review is stale because Original changed.");
-    }
     replaceAllPending = false;
     currentOriginalText = elements.original.value;
+    if (originalChanged || replacedAll) {
+      smartRepairs = [];
+      invalidateSmartRepairReview();
+      seedPrepared();
+    }
     renderCorrectionMode();
     const followsSyntheticPaste = syntheticPastePending && event.isTrusted;
     if (followsSyntheticPaste) {
@@ -2162,7 +1371,11 @@
       }
       return;
     }
-    replaceAllPending = originalIsFullySelected();
+    replaceAllPending = originalIsFullySelected() && event.inputType?.startsWith("insert");
+    if (!replaceAllPending && !confirmPreparedLoss()) {
+      event.preventDefault();
+      return;
+    }
     originalEditRange = {
       start: Array.from(elements.original.value.slice(0, elements.original.selectionStart)).length,
       end: Array.from(elements.original.value.slice(0, elements.original.selectionEnd)).length,
@@ -2192,21 +1405,19 @@
   elements.original.addEventListener("input", handleOriginalInput);
 
   function applyDraftPreparationMode(nextMode) {
+    if (!confirmPreparedLoss()) {
+      elements.draftPreparationMode.value = draftPreparationMode;
+      return;
+    }
     draftPreparationMode = nextMode;
     elements.draftPreparationMode.value = nextMode;
     draftModeOverridden = true;
     renderCorrectionMode();
-    if (manualPreparationProtected()) {
-      schedulePublication();
-      return;
-    }
-    // Mode settings are not an Original edit and must not discard manual Intended.
-    if (missedRepairBinding?.metadata.source_kind !== "original_selection") draftRevision += 1;
+    draftRevision += 1;
     elements.original.dataset.revision = String(draftRevision);
     invalidateSmartRepairReview();
-    elements.prepared.value = "";
+    seedPrepared();
     elements.prepared.dataset.repairCount = "0";
-    originalOutgoingOverride = false;
     if (draftPreparationMode === "off") {
       window.clearTimeout(cleanupTimer);
       abortActiveRequest();
@@ -2260,117 +1471,15 @@
     renderSidebar();
     saveWorkspacePreferences();
   });
-  elements.correctPrepared.addEventListener("click", openPreparedCorrection);
-  elements.original.addEventListener("blur", captureOriginalReviewSelection);
-  elements.reviewOriginal.addEventListener("pointerdown", (event) => {
-    captureOriginalReviewSelection();
-    event.preventDefault();
-  });
-  elements.reviewOriginal.addEventListener("click", openOriginalReview);
-  elements.originalIntended.addEventListener("input", resetOriginalIntendedReview);
-  elements.deriveOriginalReview.addEventListener("click", () => {
-    if (!missedRepairBinding || missedRepairBinding.savePayload
-      || !missedRepairIsCurrent(missedRepairBinding)) return;
-    // A new object retires earlier candidate responses, even for identical Intended.
-    missedRepairBinding = {...missedRepairBinding, postEdit: elements.originalIntended.value,
-      metadata: {...missedRepairBinding.metadata, review_id: crypto.randomUUID()}};
-    openMissedRepairReview();
-  });
-  elements.intendedPrepared.addEventListener("input", renderPreparedCorrection);
-  elements.cancelPreparedCorrection.addEventListener("click", cancelPreparedCorrection);
-  elements.preparedCorrectionForm.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    cancelPreparedCorrection();
-    elements.correctPrepared.focus();
-  });
-  elements.preparedCorrectionForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (preparedCorrectionRevision === null
-      || preparedCorrectionRevision !== draftRevision
-      || !elements.intendedPrepared.value.trim()) return;
-    const reviewRequested = elements.reviewPersonalCorrections.checked;
-    const startingText = preparedCorrectionStartingText;
-    const startingBinding = preparedCorrectionBinding;
-    elements.prepared.value = elements.intendedPrepared.value;
-    confirmedPreparedRevision = draftRevision;
-    originalOutgoingOverride = false;
-    markMissedRepairStale("Prepared was replaced with user-confirmed wording.");
-    invalidateSmartRepairReview();
-    confirmationId = crypto.randomUUID();
-    setCleanupError(null);
-    clearCleanupAttempts();
-    setStatus("prepared");
-    cancelPreparedCorrection();
-    publishNow();
-    if (reviewRequested) {
-      missedRepairBinding = {
-        preEdit: startingText,
-        postEdit: elements.prepared.value,
-        postRevision: draftRevision,
-        confirmedGeneration: preparedGeneration,
-        metadata: {
-          correction_contract_version: "personal-correction-v2",
-          source_kind: "manual_prepared",
-          source_mode: "user_confirmed",
-          prompt_version_id: null,
-          review_id: crypto.randomUUID(),
-          passage_id: passageId,
-          draft_revision: draftRevision,
-          ...startingBinding,
-          confirmation_id: confirmationId,
-        },
-      };
-      openMissedRepairReview();
-    }
-  });
   elements.retryCleanup.addEventListener("click", retryCleanup);
-  elements.selectOriginal.addEventListener("click", () => {
-    originalOutgoingOverride = true;
-    publishNow();
-  });
-  elements.selectPrepared.addEventListener("click", () => {
-    if (!preparedIsCurrent()) return;
-    originalOutgoingOverride = false;
-    publishNow();
-  });
   elements.copyOutgoing.addEventListener("click", copyOutgoing);
-  elements.missedRepairApproval.addEventListener("click", saveMissedRepairReview);
-  elements.closeMissedRepair.addEventListener("click", dismissMissedRepairReview);
-  elements.dismissMissedRepair.addEventListener("click", dismissMissedRepairReview);
-  elements.missedRepairForm.addEventListener("submit", (event) => event.preventDefault());
-  elements.missedRepairReview.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    dismissMissedRepairReview();
-    elements.correctPrepared.focus();
-  });
-  [elements.observedSentence, elements.intendedSentence].forEach(
-    (field) => field.addEventListener("input", () => {
-      unselectMissedRepairCandidates();
-      updateSentenceLimitState();
-    }),
-  );
-  elements.retainObservedSentence.addEventListener(
-    "click", () => toggleMissedRepairSentence(elements.retainObservedSentence),
-  );
-  elements.retainIntendedSentence.addEventListener(
-    "click", () => toggleMissedRepairSentence(elements.retainIntendedSentence),
-  );
-  elements.missedRepairContext.addEventListener("input", () => {
-    unselectMissedRepairCandidates();
-    updateMissedRepairApprovalState();
-  });
   elements.clear.addEventListener("click", () => {
+    if (!confirmPreparedLoss()) return;
     passageId = crypto.randomUUID();
     window.clearTimeout(cleanupTimer);
     window.clearTimeout(publicationTimer);
     abortActiveRequest();
-    if (preparedCorrectionRevision !== null) cancelPreparedCorrection();
-    confirmedPreparedRevision = null;
-    markMissedRepairStale("This review is stale because the draft was cleared.");
     replaceAllPending = false;
-    originalOutgoingOverride = false;
     draftPreparationMode = defaultPreparationMode;
     draftRevision += 1;
     elements.original.dataset.revision = String(draftRevision);
@@ -2384,7 +1493,7 @@
     selectedSmartRepair = null;
     invalidateSmartRepairReview();
     elements.original.value = "";
-    elements.prepared.value = "";
+    seedPrepared("");
     elements.prepared.dataset.repairCount = "0";
     setCleanupError(null);
     clearCleanupAttempts();
@@ -2493,11 +1602,6 @@
 
   function renderPersonalCorrections() {
     const { enabled, entries } = personalCorrectionProfile;
-    if (["editing", "loading", "reviewing"].includes(missedRepairBinding?.state)
-      && !missedRepairBinding.savePayload
-      && !missedRepairIsCurrent(missedRepairBinding)) {
-      markMissedRepairStale("Personal Corrections changed. Open a new review before saving.");
-    }
     elements.personalCorrectionsToggle.textContent = enabled
       ? "Disable Personal corrections"
       : "Enable Personal corrections";
@@ -2558,7 +1662,11 @@
     if (!profile || typeof profile.enabled !== "boolean" || !Array.isArray(profile.entries)) {
       throw malformedResponseError("Personal corrections loading", response.status);
     }
+    const changed = personalCorrectionProfile.application_instance_id
+      && (profile.application_instance_id !== personalCorrectionProfile.application_instance_id
+        || profile.authorization_generation !== personalCorrectionProfile.authorization_generation);
     personalCorrectionProfile = profile;
+    if (changed) { preparedReview.invalidate(); preparedReview.request(); }
     renderPersonalCorrections();
   }
 
@@ -2725,9 +1833,8 @@
   });
   elements.approvalClose.addEventListener("click", closeApprovalDetail);
   elements.approvalUuid.addEventListener("input", closeApprovalDetail);
-  document.querySelector("#inspect-saved-approvals").addEventListener("click", () => {
-    elements.approvalUuid.value = missedRepairBinding?.savePayload
-      ? missedRepairBinding.approvalId : "";
+  document.querySelector("#inspect-prepared-approvals").addEventListener("click", () => {
+    elements.approvalUuid.value = preparedReview.lastApprovalId || "";
     showDestination("settings");
     document.querySelector("#approval-inspection").scrollIntoView({ block: "start" });
   });
@@ -2896,6 +2003,8 @@
         ...personalCorrectionProfile,
         ...await readJson(response, "Personal corrections profile"),
       };
+      preparedReview.invalidate();
+      preparedReview.request();
       renderPersonalCorrections();
     } catch (_error) {
       elements.personalCorrectionsState.textContent = "Profile change failed. Retry when ready.";
@@ -3016,7 +2125,7 @@
     returnSelectionPending = true;
   });
   window.addEventListener("beforeunload", (event) => {
-    if (!targetDirty) return;
+    if (!targetDirty && !(preparedReview.model?.dirty && document.querySelector("#warn-discard").checked)) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -3048,7 +2157,6 @@
       activePromptVersionId = Number.isInteger(config.active_prompt_version_id)
         ? config.active_prompt_version_id
         : null;
-      missedRepairBinding = null;
       draftPreparationMode = defaultPreparationMode;
       draftModeOverridden = false;
       currentOriginalText = elements.original.value;
@@ -3056,9 +2164,9 @@
       renderCorrectionMode();
       renderCleanupConfiguration(config.cleanup_configuration);
 
-      elements.prepared.value = "";
       invalidateSmartRepairReview();
-      originalOutgoingOverride = false;
+      seedPrepared();
+      loadPersonalCorrections().catch(() => {});
       setStatus(draftPreparationMode === "off" ? "disabled" : "unchanged");
       renderCountsAndSelection();
       if (!elements.original.value) elements.original.focus({ preventScroll: true });

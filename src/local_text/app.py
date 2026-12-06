@@ -65,7 +65,10 @@ from local_text.targets import TargetDefinition, generate_command
 STATIC_DIRECTORY = Path(__file__).parent / "static"
 INDEX_TEMPLATE = (STATIC_DIRECTORY / "index.html").read_text()
 STATIC_VERSION = sha256(
-    b"".join((STATIC_DIRECTORY / filename).read_bytes() for filename in ("app.css", "app.js"))
+    b"".join(
+        (STATIC_DIRECTORY / filename).read_bytes()
+        for filename in ("app.css", "app.js", "prepared-editor.js")
+    )
 ).hexdigest()[:12]
 PAID_DATA_ACKNOWLEDGEMENT = "paid-external-cleanup-v1"
 CROSS_PROVIDER_ROUTE_ORDER = "gemini,openai"

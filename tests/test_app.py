@@ -133,10 +133,11 @@ def test_development_page_identifies_development_brand(tmp_path: Path) -> None:
     assert 'id="prompt-manager"' not in response.text
     assert 'id="save-prompt"' not in response.text
     assert 'id="workspace-resizer"' in response.text
-    assert 'id="select-prepared"' in response.text
-    assert 'id="select-original"' in response.text
+    assert 'id="select-prepared"' not in response.text
+    assert 'id="select-original"' not in response.text
+    assert f'src="/static/prepared-editor.js?v={STATIC_VERSION}"' in response.text
     assert "<h2>Prepared</h2>" in response.text
-    assert ">Prepared</button>" in response.text
+    assert 'id="save-corrections"' in response.text
     assert 'aria-label="Resize Original and Prepared fields"' in response.text
     assert 'aria-valuetext="Original 55 percent, Prepared 45 percent"' in response.text
     assert "<h2>Cleaned</h2>" not in response.text
@@ -201,7 +202,7 @@ def test_development_page_identifies_development_brand(tmp_path: Path) -> None:
     prepared_panel = response.text.split('class="text-panel prepared-panel"', maxsplit=1)[1].split(
         "</article>", maxsplit=1
     )[0]
-    assert "readonly" in prepared_panel
+    assert "readonly" not in prepared_panel
     assert 'id="cleanup-disclosure"' in prepared_panel
     assert (
         'id="cleanup-disclosure"'
@@ -1760,12 +1761,11 @@ def test_browser_script_supports_generic_input_and_dictation_compatibility(
     assert "promptManager" not in script.text
     assert "fetch(`/api/prompts/${prompt.id}/activate`" not in script.text
     assert "selectedPromptVersionId" not in script.text
-    assert "originalOutgoingOverride = true" in script.text
-    assert "originalOutgoingOverride = false" in script.text
-    assert "Using Original — Replacement Prepared pending" in script.text
+    assert "originalOutgoingOverride" not in script.text
     assert "original_text: originalText" in script.text
     assert "prepared_text: preparedText" in script.text
-    assert 'usePrepared ? "prepared" : "original"' in script.text
+    assert 'const outgoingText = preparedText;' in script.text
+    assert 'const outgoingKind = outgoingText ? "prepared" : "empty";' in script.text
     outgoing_selection = script.text.split("function selectedOutgoingState()", maxsplit=1)[1].split(
         "function renderCountsAndSelection()", maxsplit=1
     )[0]
@@ -1794,13 +1794,13 @@ def test_browser_script_supports_generic_input_and_dictation_compatibility(
     )[0]
     assert 'if (draftPreparationMode === "off")' in run_cleanup
     assert 'if (draftPreparationMode === "off")' in scheduled_cleanup
-    assert '(status === "prepared" || status === "unchanged")' in script.text
+    assert "return preparedReview.model?.original === elements.original.value;" in script.text
     initialization = script.text.split("async function initialize()", maxsplit=1)[1].split(
         "initialize();", maxsplit=1
     )[0]
     assert "clearPublishedState()" in initialization
     assert 'elements.original.value = "";' not in initialization
-    assert 'elements.prepared.value = "";' in initialization
+    assert "seedPrepared();" in initialization
     assert 'fetch("/api/outgoing-state")' not in initialization
     assert "publishNow();" not in initialization
 
@@ -1809,7 +1809,8 @@ def test_browser_omits_task_context_and_discards_stale_smart_state(
     tmp_path: Path,
 ) -> None:
     settings = Settings(Profile.DEVELOPMENT, database_path=tmp_path / "missing.sqlite3")
-    script = TestClient(create_app(settings)).get("/static/app.js").text
+    client = TestClient(create_app(settings))
+    script = client.get("/static/prepared-editor.js").text + client.get("/static/app.js").text
     harness = r"""
 const vm = require("vm");
 
@@ -1850,6 +1851,7 @@ const document = {
   activeElement: null,
   querySelector(selector) { return elements[selector] ||= new Element(); },
   createElement() { return new Element(); },
+  createTextNode(textContent) { return { textContent }; },
   addEventListener() {},
 };
 const cleanupRequests = [];
@@ -1942,9 +1944,10 @@ async function settle() {
     assert observed["repairCount"] == "1"
 
 
-def test_browser_preparation_modes_and_user_confirmed_prepared_lifecycle() -> None:
+def test_browser_preparation_modes_and_original_history() -> None:
     # Exercise the DOM handlers offline, without creating an application or opening storage.
-    script = (Path(__file__).resolve().parents[1] / "src/local_text/static/app.js").read_text()
+    static = Path(__file__).resolve().parents[1] / "src/local_text/static"
+    script = (static / "prepared-editor.js").read_text() + (static / "app.js").read_text()
     harness = r"""
 const vm = require("vm");
 
@@ -2017,6 +2020,7 @@ let prepare;
 const window = {
   clearTimeout() {}, setTimeout(callback, delay) {
     if (delay === 700) prepare = callback;
+    if (delay === 150) Promise.resolve().then(callback);
     return 1;
   },
   requestAnimationFrame(callback) { callback(); }, addEventListener() {},
@@ -2065,7 +2069,7 @@ const settle = async () => {
   };
 
   original.selectionStart = 0; original.selectionEnd = original.value.length;
-  await original.dispatch("beforeinput", { isTrusted: true });
+  await original.dispatch("beforeinput", { isTrusted: true, inputType: "insertText" });
   original.value = "Replacement draft";
   await original.dispatch("input", { isTrusted: true });
   await prepare(); await settle();
@@ -2086,155 +2090,13 @@ const settle = async () => {
 
   const assert = require("node:assert/strict");
   const prepared = elements["#prepared-text"];
-  const intended = elements["#intended-prepared"];
-  const form = elements["#prepared-correction-form"];
-  const editor = form;
-  const open = () => elements["#correct-prepared"].dispatch("click");
-  const cancel = () => elements["#cancel-prepared-correction"].dispatch("click");
-  const confirm = async (text) => {
-    intended.value = text; await intended.dispatch("input");
-    await form.dispatch("submit"); await settle();
-  };
   const mode = async (value) => {
     draftMode.value = value; await draftMode.dispatch("change"); await settle();
   };
   const cleanupCount = () => requests.filter((item) => item.url === "/api/cleanup").length;
-  const published = () => requests.filter((item) => item.url === "/api/outgoing-state"
-    && item.method === "PUT").at(-1).body;
 
-  // Opening seeds current Prepared; cancel preserves both text and explicit Original selection.
-  await elements["#select-original"].dispatch("click");
-  await open(); assert.equal(intended.value, prepared.value);
-  intended.value = "Discard me"; await cancel();
-  assert.equal(prepared.value, "Replacement draft");
-  assert.equal(elements["#select-original"].attributes["aria-pressed"], "true");
-
-  // Off without Prepared hides entry; changing settings during editing remains protected.
+  // Original owns history; Prepared is reseeded, never recovered from equal wording.
   await mode("off");
-  assert.equal(elements["#correct-prepared"].hidden, true);
-  await open(); assert.equal(editor.hidden, true);
-  await mode("conservative"); await open();
-  assert.equal(intended.value, prepared.value);
-  await mode("off");
-  await confirm(" \t\n ");
-  assert.equal(elements["#confirm-prepared"].disabled, true);
-  assert.equal(editor.hidden, false);
-  assert.match(elements["#prepared-correction-state"].textContent, /required/);
-  const exact = "  Keep THIS punctuation?!\nSecond line.  ";
-  const beforeConfirm = cleanupCount();
-  await confirm(exact);
-  assert.equal(original.value, "Replacement draft");
-  assert.equal(prepared.value, exact);
-  assert.equal(published().outgoing_text, exact);
-  assert.equal(published().outgoing_kind, "prepared");
-  assert.equal(published().cleanup_enabled, false);
-  assert.equal(elements["#prepared-origin"].textContent, "User-confirmed");
-  assert.equal(cleanupCount(), beforeConfirm);
-
-  // An input event without an edit preserves confirmed Prepared.
-  await original.dispatch("input", { isTrusted: true });
-  assert.equal(prepared.value, exact);
-  assert.equal(elements["#select-prepared"].disabled, false);
-
-  // Mode changes affect only a later explicit generation.
-  await mode("smart");
-  assert.equal(prepared.value, exact); assert.equal(cleanupCount(), beforeConfirm);
-  await open(); assert.equal(intended.value, exact);
-  await mode("conservative"); await mode("smart");
-  assert.equal(intended.value, exact); assert.equal(elements["#confirm-prepared"].disabled, false);
-  await cancel(); assert.equal(prepared.value, exact);
-
-  // Retry cannot discard confirmed wording; an Original edit revokes its eligibility.
-  await elements["#retry-cleanup"].dispatch("click");
-  assert.equal(prepared.value, exact);
-  assert.match(elements["#retry-cleanup-state"].textContent, /Retry blocked/);
-  original.value = "Replacement draft edited"; await original.dispatch("input");
-  holdCleanup = true;
-  const pending = prepare(); await settle();
-  assert.equal(elements["#select-prepared"].disabled, true);
-  assert.match(elements["#outgoing-kind"].textContent, /Using Original/);
-  assert.equal(requests.filter((item) => item.url === "/api/cleanup").at(-1).body.original_text,
-    "Replacement draft edited");
-  assert.equal(elements["#correct-prepared"].hidden, true);
-  await open(); assert.equal(editor.hidden, true);
-  original.value = "Newer revision"; await original.dispatch("input");
-  releaseCleanup(response({ prepared_text: "Late generated result", status: "prepared",
-    lexical_repairs: [] }));
-  await pending; await settle();
-  assert.notEqual(prepared.value, "Late generated result");
-  assert.equal(elements["#correct-prepared"].hidden, true);
-  holdCleanup = false;
-  original.value = "Replacement draft"; await original.dispatch("input");
-  await prepare(); await settle();
-  await open(); await confirm("Manual wins.");
-  assert.equal(prepared.value, "Manual wins.");
-  assert.equal(published().outgoing_text, "Manual wins.");
-
-  // A changed Original cannot regain eligibility even if the text later returns to its old value.
-  await open();
-  original.value = "Changed Original"; await original.dispatch("input");
-  assert.equal(elements["#confirm-prepared"].disabled, true);
-  await form.dispatch("submit");
-  assert.equal(prepared.value, "");
-  assert.match(elements["#outgoing-kind"].textContent, /Using Original/);
-  original.value = "Replacement draft"; await original.dispatch("input");
-  assert.equal(elements["#confirm-prepared"].disabled, true);
-  await cancel(); assert.equal(elements["#select-prepared"].disabled, true);
-
-  // Busy entry is blocked without cancelling the active generation; cancellation keeps its result.
-  await mode("conservative");
-  holdCleanup = true;
-  await original.dispatch("input");
-  const pendingCancel = prepare(); await settle();
-  await open(); assert.equal(editor.hidden, true);
-  releaseCleanup(response({ prepared_text: "Late after cancel", status: "prepared",
-    lexical_repairs: [] }));
-  await pendingCancel; await settle();
-  assert.equal(elements["#correct-prepared"].hidden, false);
-  await open(); const beforeCancel = cleanupCount(); await cancel();
-  assert.equal(prepared.value, "Late after cancel");
-  assert.equal(cleanupCount(), beforeCancel);
-
-  // Failure stays fail-open and does not offer correction of an Original fallback.
-  await original.dispatch("input");
-  const failed = prepare(); await settle();
-  releaseCleanup(response({}, 503)); await failed; await settle();
-  assert.equal(elements["#select-prepared"].disabled, true);
-  assert.equal(elements["#correct-prepared"].hidden, true);
-  await open(); assert.equal(editor.hidden, true);
-  assert.match(elements["#outgoing-kind"].textContent, /Using Original/);
-  original.value = "Next revision"; await original.dispatch("input");
-  await elements["#select-prepared"].dispatch("click");
-  assert.equal(elements["#select-prepared"].disabled, true);
-  assert.match(elements["#outgoing-kind"].textContent, /Using Original/);
-  assert.equal(requests.some((item) => item.url.startsWith("/api/personal-corrections")), false);
-
-  // Original owns history: native events/shortcuts replay recorded edits, not text guesses.
-  holdCleanup = false;
-  defaultMode.value = "off"; await defaultMode.dispatch("change");
-  const list = elements["#smart-repair-list"];
-  const putFindings = async (spans, alternatives = []) => {
-    await original.dispatch("inspection-findings", { detail: {
-      original_text: original.value, revision: Number(original.dataset.revision),
-      prepared_text: prepared.value,
-      prepared_generation: Number(prepared.dataset.generation),
-      findings: spans.map((span, index) => ({ original_span: span, prepared_span: span,
-        reason: `Occurrence ${index + 1}`, alternatives: index ? [] : alternatives })),
-    }});
-  };
-  const seedFindings = async (text = "📝 umber parcel tail", spans = [
-      { start: 2, end: 7, text: "umber" },
-      { start: 8, end: 14, text: "parcel" },
-  ]) => {
-    await elements["#clear-text"].dispatch("click");
-    original.value = text; await original.dispatch("input");
-    await mode("conservative");
-    await putFindings(spans);
-    assert.equal(list.children.length, 2);
-    await list.children[0].children[0].dispatch("click");
-    original.setSelectionRange(0, original.value.length);
-    assert.equal(list.children.length, 2, "selection alone must retain Inspection");
-  };
   const editOriginal = async (start, end, text, inputType = "insertText") => {
     const chars = Array.from(original.value);
     const prefix = chars.slice(0, start).join("");
@@ -2251,88 +2113,34 @@ const settle = async () => {
     await original.dispatch("beforeinput", event);
     assert.equal(event.defaultPrevented, true, "native history must be prevented");
   };
-  const assertPending = (count) => {
-    assert.equal(draftMode.value, "conservative", "history must not restore the Off default");
-    assert.equal(list.children.length, count, "retain only unaffected findings");
-    for (const card of list.children) {
-      assert.equal(card.children[1].disabled, true, "retained Keep must await recheck");
-      assert.equal(card.children[2].children[1].textContent, "Awaiting recheck");
-    }
-    assert.equal(elements["#prepared-highlights"].hidden, true);
-  };
-  const repeated = [
-    { start: 2, end: 7, text: "umber" }, { start: 8, end: 13, text: "umber" },
-  ];
   // Both deletions produce identical text, but a different finding must survive each one.
   for (const removed of [0, 1]) {
-    await seedFindings("📝 umber umber tail", repeated);
+    await elements["#clear-text"].dispatch("click");
+    await editOriginal(0, 0, "📝 umber umber tail");
     const before = cleanupCount();
     await editOriginal(removed ? 8 : 2, removed ? 14 : 8, "", "deleteByCut");
     assert.equal(original.value, "📝 umber tail");
-    assertPending(1);
-    const survivor = `Occurrence ${removed ? 1 : 2}`;
-    assert.equal(list.children[0].children[2].children[2].textContent, survivor);
     await history("historyUndo");
     assert.equal(original.value, "📝 umber umber tail");
-    assertPending(1); // Restored wording must not resurrect the removed finding.
-    assert.equal(list.children[0].children[2].children[2].textContent, survivor);
     await history("historyRedo");
     assert.equal(original.value, "📝 umber tail");
-    assertPending(1);
-    assert.equal(list.children[0].children[2].children[2].textContent, survivor);
-    await history("historyUndo");
-    await prepare(); await settle();
-    await putFindings(repeated);
-    assert.equal(list.children.length, 2, "fresh findings replace the same retained occurrence");
-    await history("historyRedo");
-    assertPending(1);
-    assert.equal(list.children[0].children[2].children[2].textContent, survivor);
-    assert.equal(cleanupCount(), before + 1, "only explicit debounce flush may prepare");
+    assert.equal(prepared.value, original.value);
+    assert.equal(cleanupCount(), before);
   }
-  // Without beforeinput, identical resulting text cannot identify which repeat survived.
-  for (const removed of [0, 1]) {
-    await seedFindings("📝 umber umber tail", repeated);
-    const before = cleanupCount();
-    original.value = "📝 umber tail";
-    original.setSelectionRange(removed ? 9 : 3, removed ? 9 : 3);
-    await original.dispatch("input", { inputType: "deleteByCut", isTrusted: true });
-    assertPending(0); // Neither old occurrence has reliable identity.
-    await history("historyUndo");
-    assert.equal(original.value, "📝 umber umber tail"); assertPending(0);
-    await prepare(); await settle();
-    await putFindings(repeated);
-    assert.equal(list.children.length, 2);
-    await history("historyRedo");
-    assert.equal(original.value, "📝 umber tail"); assertPending(0);
-    await history("historyUndo");
-    assert.equal(original.value, "📝 umber umber tail"); assertPending(0);
-    assert.equal(cleanupCount(), before + 1);
-  }
-  // An input-only replacement with identical wording supplies no occurrence identity either.
-  await seedFindings();
-  const revisionBeforeUntracked = Number(original.dataset.revision);
-  await original.dispatch("input", { inputType: "insertReplacementText", isTrusted: true });
-  assertPending(0);
-  assert.equal(Number(original.dataset.revision), revisionBeforeUntracked + 1);
-  await history("historyUndo"); assertPending(0);
-  await history("historyRedo"); assertPending(0);
-  assert.equal(original.value, "📝 umber parcel tail");
   // Keyboard shortcuts are scoped to Original, including Windows Redo and Mac Shift+Z.
-  await seedFindings();
+  await elements["#clear-text"].dispatch("click");
+  await editOriginal(0, 0, "📝 umber parcel tail");
   const beforeHistory = cleanupCount();
   await editOriginal(0, 0, "🟠 ");
   await original.dispatch("keydown", { key: "z", ctrlKey: true });
-  assert.equal(original.value, "📝 umber parcel tail"); assertPending(2);
+  assert.equal(original.value, "📝 umber parcel tail");
   assert.deepEqual([original.selectionStart, original.selectionEnd], [0, 0]);
   await original.dispatch("keydown", { key: "y", ctrlKey: true });
-  assert.equal(original.value, "🟠 📝 umber parcel tail"); assertPending(2);
+  assert.equal(original.value, "🟠 📝 umber parcel tail");
   assert.deepEqual([original.selectionStart, original.selectionEnd], [3, 3]);
   await original.dispatch("keydown", { key: "z", metaKey: true });
   await original.dispatch("keydown", { key: "Z", metaKey: true, shiftKey: true });
   assert.equal(original.value, "🟠 📝 umber parcel tail");
-  const otherUndo = { key: "z", ctrlKey: true };
-  await intended.dispatch("keydown", otherUndo);
-  assert.equal(otherUndo.defaultPrevented, undefined, "other editors retain native history");
   assert.equal(cleanupCount(), beforeHistory);
   // A fresh edit after Undo drops Redo, rather than replaying it over different text.
   await history("historyUndo");
@@ -2342,93 +2150,38 @@ const settle = async () => {
   // Native fallback without a cancelable beforeinput must not inject guessed history edits.
   original.value = "Native history result must not win";
   await original.dispatch("input", { inputType: "historyUndo" });
-  assert.equal(original.value, "📝 umber parcel tail"); assertPending(2);
+  assert.equal(original.value, "📝 umber parcel tail");
   const uncancelable = { inputType: "historyRedo", cancelable: false };
   await original.dispatch("beforeinput", uncancelable);
   assert.equal(uncancelable.defaultPrevented, undefined);
   original.value = "Another native history result";
   await original.dispatch("input", { inputType: "historyRedo" });
-  assert.equal(original.value, "📝 umber parcel tail!"); assertPending(2);
-  // A same-word replacement still touches that occurrence on Undo/Redo after a fresh check.
-  await seedFindings();
-  await editOriginal(2, 7, "umber"); assertPending(1);
-  await prepare(); await settle();
-  await putFindings([
-    { start: 2, end: 7, text: "umber" }, { start: 8, end: 14, text: "parcel" },
-  ]);
-  await history("historyUndo"); assertPending(1);
-  assert.equal(original.value, "📝 umber parcel tail");
-  await history("historyRedo"); assertPending(1);
-  // Applying a chosen alternative is undoable, but its old finding/binding never returns.
-  await seedFindings();
-  await putFindings([
-    { start: 2, end: 7, text: "umber" }, { start: 8, end: 14, text: "parcel" },
-  ], ["amber", "ochre"]);
-  const nonFirstRadio = list.children[0].children[2].children[0].children[2].children[0];
-  nonFirstRadio.checked = true; await nonFirstRadio.dispatch("change");
-  assert.equal(original.value, "📝 ochre parcel tail");
-  assert.equal(list.children.length, 2);
-  const appliedReason = () => list.children[1].children[1].children[1].textContent;
-  assert.equal(appliedReason(), "Applied in Original.");
-  await history("historyUndo");
-  assert.equal(original.value, "📝 umber parcel tail");
-  assert.equal(list.children.length, 2, "keep the repair, not its dismissed finding");
-  assert.equal(list.children[1].children[1].children[0].textContent, "Location unavailable");
-  await history("historyRedo");
-  assert.equal(original.value, "📝 ochre parcel tail");
-  assert.equal(appliedReason(), "Applied in Original.");
-  assert.equal(list.children[1].children[1].children[0].textContent, "Location unavailable");
-  // Input-only edits retire uncertain findings, not the retained applied repair or mode.
-  original.value += "!";
-  await original.dispatch("input", { isTrusted: true });
-  assert.equal(list.children.length, 1);
-  assert.equal(list.children[0].children[1].children[0].textContent, "Location unavailable");
-  assert.equal(list.children[0].children[1].children[1].textContent, "Applied in Original.");
-  assert.equal(draftMode.value, "conservative");
-  await history("historyUndo");
-  assert.equal(original.value, "📝 ochre parcel tail");
-  assert.equal(list.children.length, 1);
-  await history("historyRedo");
-  assert.equal(original.value, "📝 ochre parcel tail!");
-  assert.equal(list.children.length, 1);
+  assert.equal(original.value, "📝 umber parcel tail!");
   // One composition is one undo unit, including non-BMP characters before findings.
-  await seedFindings();
+  await elements["#clear-text"].dispatch("click");
+  await editOriginal(0, 0, "📝 umber parcel tail");
   await original.dispatch("compositionstart");
   await editOriginal(0, 0, "🟠", "insertCompositionText");
   await editOriginal(0, 1, "🟠 ", "insertCompositionText");
   await original.dispatch("compositionend");
   await history("historyUndo");
-  assert.equal(original.value, "📝 umber parcel tail"); assertPending(2);
+  assert.equal(original.value, "📝 umber parcel tail");
   await history("historyRedo");
-  assert.equal(original.value, "🟠 📝 umber parcel tail"); assertPending(2);
-  // Undo/Redo is an Original edit: it invalidates confirmation, not its unrelated editor.
-  await prepare(); await settle(); await open();
-  intended.value = "Keep this open correction.";
-  const protectedCount = cleanupCount();
-  await history("historyUndo");
-  assert.equal(editor.hidden, false);
-  assert.equal(intended.value, "Keep this open correction.");
-  assert.equal(elements["#confirm-prepared"].disabled, true);
-  assert.equal(cleanupCount(), protectedCount);
-  await cancel(); await mode("conservative"); await open(); await confirm("Confirmed wording.");
-  assert.equal(prepared.value, "Confirmed wording.");
-  await history("historyRedo");
-  assert.notEqual(prepared.value, "Confirmed wording.");
-  assert.equal(elements["#select-prepared"].disabled, true);
+  assert.equal(original.value, "🟠 📝 umber parcel tail");
   // E1 still resets for actual replacement, even with identical wording, and deletion.
   for (const [inputType, updated] of [
     ["insertText", "📝 umber parcel tail"], ["deleteContentBackward", ""],
   ]) {
-    await seedFindings();
+    await elements["#clear-text"].dispatch("click");
+    await editOriginal(0, 0, "📝 umber parcel tail");
+    original.setSelectionRange(0, original.value.length);
     await original.dispatch("beforeinput", { inputType });
     original.value = updated;
     await original.dispatch("input", { inputType });
-    assert.equal(list.children.length, 0);
-    assert.equal(draftMode.value, "off");
-    assert.equal(elements["#smart-repair-review"].dataset.findingsStatus, "");
+    assert.equal(prepared.value, original.value);
     await history("historyUndo");
     assert.equal(original.value, "📝 umber parcel tail");
-    assert.equal(list.children.length, 0, "Undo must not restore old Inspection bindings");
+    assert.equal(prepared.value, original.value);
   }
   // Clear discards both stacks, and Off stays request-free even when history is used.
   await elements["#clear-text"].dispatch("click");
@@ -2459,8 +2212,8 @@ const settle = async () => {
             "inspectionHidden": False,
         },
         "offMode": {
-            "prepared": "",
-            "outgoing": "Using Original — Cleanup disabled",
+            "prepared": "First draft edited",
+            "outgoing": "Using Prepared",
         },
         "replacementMode": "smart",
         "savedDefault": "smart",
@@ -2471,7 +2224,8 @@ def test_browser_failed_smart_recovery_uses_latest_original_and_safe_attempt_det
     tmp_path: Path,
 ) -> None:
     settings = Settings(Profile.DEVELOPMENT, database_path=tmp_path / "missing.sqlite3")
-    script = TestClient(create_app(settings)).get("/static/app.js").text
+    client = TestClient(create_app(settings))
+    script = client.get("/static/prepared-editor.js").text + client.get("/static/app.js").text
     harness = r"""
 const vm = require("vm");
 
@@ -2508,6 +2262,7 @@ const document = {
   activeElement: null,
   querySelector(selector) { return elements[selector] ||= new Element(); },
   createElement() { return new Element(); },
+  createTextNode(textContent) { return { textContent }; },
   addEventListener() {},
 };
 const cleanupRequests = [];
@@ -2567,6 +2322,7 @@ let prepare;
 const window = {
   clearTimeout() {}, setTimeout(callback, delay) {
     if (delay === 700) prepare = callback;
+    if (delay === 150) Promise.resolve().then(callback);
     return 1;
   },
   requestAnimationFrame(callback) { callback(); }, addEventListener() {},
@@ -2622,12 +2378,9 @@ const settle = async () => {
     status: elements["#cleanup-result-status"].textContent,
     details: elements["#cleanup-attempt-list"].children.slice(-2).map((item) => item.textContent),
   };
-  await elements["#select-prepared"].dispatch("click"); await settle();
-
   primarySuccess = true;
   await elements["#original-text"].dispatch("input");
   await prepare(); await settle();
-  await elements["#select-prepared"].dispatch("click"); await settle();
   const primary = {
     prepared: elements["#prepared-text"].value,
     outgoing: elements["#outgoing-kind"].textContent,
@@ -2637,7 +2390,8 @@ const settle = async () => {
 
   process.stdout.write(JSON.stringify({
     smartFailure, stale, backup, primary, cleanupRequests,
-    publishedOutgoing: publications.slice(-2).map((item) => ({
+    publishedOutgoing: publications.filter(item => item.status === "prepared")
+      .slice(-2).map((item) => ({
       original_text: item.original_text,
       prepared_text: item.prepared_text,
       outgoing_text: item.outgoing_text,
@@ -2658,12 +2412,12 @@ const settle = async () => {
             "cleanupDetailsVisible": True,
             "retryVisible": True,
             "prepared": "Original one",
-            "outgoing": "Using Original",
+            "outgoing": "Using Prepared",
             "details": ["Route 1: provider-a · model-a — Failed"],
         },
         "stale": {
-            "prepared": "",
-            "outgoing": "Using Original — Replacement Prepared pending",
+            "prepared": "Original two",
+            "outgoing": "Using Prepared",
             "attemptsHidden": True,
         },
         "backup": {
@@ -2727,7 +2481,8 @@ def test_browser_smart_repair_queue_selects_span_and_does_not_gate_outgoing(
     tmp_path: Path,
 ) -> None:
     settings = Settings(Profile.DEVELOPMENT, database_path=tmp_path / "missing.sqlite3")
-    script = TestClient(create_app(settings)).get("/static/app.js").text
+    client = TestClient(create_app(settings))
+    script = client.get("/static/prepared-editor.js").text + client.get("/static/app.js").text
 
     assert "function validateSmartRepairs" in script
     assert "function invalidateSmartRepairReview" in script
@@ -2792,6 +2547,7 @@ const document = {
   activeElement: null,
   querySelector(selector) { return elements[selector] ||= new Element(); },
   createElement() { return new Element(); },
+  createTextNode(textContent) { return { textContent }; },
   addEventListener() {},
 };
 const publications = [];
@@ -2808,6 +2564,20 @@ const fetch = async (url, options = {}) => {
   if (url === "/api/outgoing-state") {
     if (options.body) publications.push(JSON.parse(options.body));
     return response({ revision: publications.length + 1 });
+  }
+  if (url === "/api/personal-corrections/candidates") {
+    const body = JSON.parse(options.body);
+    return response({ binding: body.binding, comparison_status: "complete", unreviewed_regions: [],
+      candidates: body.regions.map((region, index) => ({
+        region_position: index + 1, queue_position: 1, saveable: true,
+        expanded_source_range: region.source_range, expanded_current_range: region.current_range,
+        change_current_range: region.splices[0].current_range,
+        mapping: { operation: index ? "addition" : "replacement",
+          reusable_before_text: index ? "report" : "teh",
+          reusable_intended_text: index ? "report now" : "the",
+          before_change_span: { start: index ? 6 : 0, end: index ? 6 : 3 },
+          after_change_span: { start: index ? 6 : 0, end: index ? 10 : 3 } },
+      })) });
   }
   if (url === "/api/cleanup") {
     cleanupRequests += 1;
@@ -2833,6 +2603,7 @@ let prepare;
 const window = {
   clearTimeout() {}, setTimeout(callback, delay) {
     if (delay === 700) prepare = callback;
+    if (delay === 150) Promise.resolve().then(callback);
     return 1;
   }, requestAnimationFrame(callback) { callback(); },
   addEventListener() {},
@@ -2847,31 +2618,22 @@ async function settle() { await new Promise((resolve) => setImmediate(resolve));
   elements["#original-text"].value = "send teh report";
   await elements["#original-text"].dispatch("input");
   await prepare(); await settle();
-  await elements["#select-prepared"].dispatch("click"); await settle();
   const queue = elements["#smart-repair-list"];
   const before = {
     hidden: elements["#smart-repair-review"].hidden,
     summary: elements["#smart-repair-summary"].textContent,
     outgoing: publications.at(-1).outgoing_text,
-    queue: queue.children.map((item) => {
-      const button = item.children[0];
-      return [
-        button.children[0].textContent,
-        button.children[1].children[0].textContent,
-        button.children[1].children[2].textContent,
-      ];
-    }),
-    details: queue.children.map((item) => item.children[1].children.map((p) => p.textContent)),
+    queue: queue.children.map(item => item.children[2].textContent),
+    unchecked: queue.children.every(item => !item.children[0].checked),
   };
-  await queue.children[0].children[0].dispatch("click");
+  await queue.children[0].children[2].dispatch("click");
   const inspected = {
     selection: [
       elements["#prepared-text"].selectionStart,
       elements["#prepared-text"].selectionEnd,
     ],
-    reason: queue.children[0].children[1].children[1].textContent,
     selected: elements["#smart-repair-list"].children.some(
-      (item) => item.children[0].attributes["aria-current"] === "true",
+      (item) => item.dataset.selected === "true",
     ),
   };
   await elements["#copy-outgoing"].dispatch("click");
@@ -2891,8 +2653,7 @@ async function settle() { await new Promise((resolve) => setImmediate(resolve));
   };
   const invalidatedBeforeRetry = {
     hidden: elements["#smart-repair-review"].hidden,
-    state: elements["#smart-repair-review"].dataset.state,
-    summary: elements["#smart-repair-summary"].textContent,
+    prepared: elements["#prepared-text"].value,
   };
   malformed = false;
   const cleanupRequestsBeforeRetry = cleanupRequests;
@@ -2921,38 +2682,24 @@ async function settle() { await new Promise((resolve) => setImmediate(resolve));
     assert observed == {
         "before": {
             "hidden": False,
-            "summary": "0 findings · 2 repairs",
+            "summary": "2 corrections",
             "outgoing": "send the report now",
-            "queue": [
-                ["Repair · replacement", "teh", "the"],
-                ["Repair · addition", "∅", "now"],
-            ],
-            "details": [
-                [
-                    "Prepared",
-                    "Applied in Prepared.",
-                ],
-                [
-                    "Prepared",
-                    "Applied in Prepared.",
-                ],
-            ],
+            "queue": ["teh → the", "report → report now"],
+            "unchecked": True,
         },
         "inspected": {
             "selection": [5, 8],
-            "reason": "Applied in Prepared.",
             "selected": True,
         },
         "copied": ["send the report now"],
         "invalidated": {
             "hidden": False,
-            "state": "retained",
-            "summary": "0 findings · 2 repairs",
+            "prepared": "send teh report",
         },
         "malformed": {
             "prepared": "send teh report",
             "status": "error",
-            "outgoing": "Using Original",
+            "outgoing": "Using Prepared",
             "trigger": "Cleanup unavailable",
             "recoveryHidden": False,
             "dialogOpen": True,
@@ -2973,7 +2720,8 @@ async function settle() { await new Promise((resolve) => setImmediate(resolve));
 def test_workspace_initialization_focuses_only_an_empty_original_editor(
     initialized_settings: Settings,
 ) -> None:
-    script = TestClient(create_app(initialized_settings)).get("/static/app.js").text
+    client = TestClient(create_app(initialized_settings))
+    script = client.get("/static/prepared-editor.js").text + client.get("/static/app.js").text
     harness = r"""
 const vm = require("vm");
 const script = require('node:fs').readFileSync(0, 'utf8');
@@ -3023,7 +2771,8 @@ async function run(originalValue) {
   };
   const querySelector = (selector) => selectors[selector] || new Element();
   const createElement = () => new Element();
-  const document = { querySelector, createElement, addEventListener() {} };
+  const document = { querySelector, createElement,
+    createTextNode(textContent) { return { textContent }; }, addEventListener() {} };
   const clearTimeout = () => {};
   const setTimeout = () => 1;
   const requestAnimationFrame = (callback) => { callback(); };

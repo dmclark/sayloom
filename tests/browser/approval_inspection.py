@@ -195,75 +195,8 @@ const assert = require('node:assert/strict');
       .textContent.includes('remains unknown'));
     assert(!(await state.textContent()).includes('must not render'));
     await page.unroute('**/episodes/*');
-    // Exercise the retained browser's frozen pending-v2 transport without enabling
-    // any new v2 backend writes. The selected Prepared editor belongs to #210.
-    const profile=await (await page.request.get(
-      process.argv[1]+'/api/personal-corrections')).json();
-    await page.route('**/personal-corrections/candidates',route=>{
-      const {before_text,after_text,original_text,...metadata}=route.request().postDataJSON();
-      return route.fulfill({json:{...metadata,
-        application_instance_id:profile.application_instance_id,
-        expected_authorization_generation:profile.authorization_generation,
-        observed_sentence:before_text,intended_sentence:after_text,applicability_context:null,
-        candidates:[{operation:'replacement',queue_position:1,context:'',inspection_reason:'',
-          identity_key:['umber','amber'], original_span:{start:0,end:5,text:'umber'},
-          prepared_span:{start:0,end:5,text:'amber'}}]}});
-    });
-    const waitReview=s=>page.waitForFunction(s=>
-      document.querySelector('#missed-repair-review-state').dataset.state===s,s);
-    async function oldReview() {
-      await page.click('#nav-workspace'); await page.click('#clear-text');
-      await page.fill('#original-text','umber');
-      await page.locator('#original-text').evaluate(e=>{e.focus();e.setSelectionRange(0,5)});
-      await page.click('#review-original'); await page.fill('#original-intended','amber');
-      await page.click('#derive-original-review'); await waitReview('ready');
-      await page.check('#missed-repair-candidate-list input[type=checkbox]');
-    }
-    let frozenBodies=[];
-    await page.route('**/personal-corrections/episodes',async route=>{
-      const body=route.request().postData(); frozenBodies.push(body);
-      if(frozenBodies.length===1) return route.abort('failed');
-      const payload=JSON.parse(body);
-      return route.fulfill({json:{approval:payload}});
-    });
-    await oldReview(); await page.click('#missed-repair-approval'); await waitReview('error');
-    assert(await page.isDisabled('#original-intended'));
-    await page.click('#missed-repair-approval'); await waitReview('saved');
-    assert.equal(frozenBodies.length,2); assert.equal(frozenBodies[0],frozenBodies[1]);
-    assert.equal(JSON.parse(frozenBodies[0]).correction_contract_version,'personal-correction-v2');
-    await page.click('#dismiss-missed-repair');
-    await page.unroute('**/personal-corrections/episodes');
-    for(const status of [200,503,409]) {
-      await oldReview();
-      let release,entered,completed;
-      const gate=new Promise(r=>{release=r}), waiting=new Promise(r=>{entered=r});
-      const done=new Promise(r=>{completed=r});
-      await page.route('**/personal-corrections/episodes',async route=>{
-        const payload=route.request().postDataJSON(); entered(); await gate;
-        await route.fulfill({status,json:status===200 ? {approval:payload}
-          : {detail:{code:status===409?'personal_correction_version_conflict'
-            :'personal_correction_save_unavailable'}}}); completed();
-      });
-      await page.click('#missed-repair-approval'); await waiting;
-      if(status!==409) {
-        await page.click('#clear-text'); await page.fill('#original-text','new passage');
-      }
-      release(); await done; await page.waitForLoadState('networkidle');
-      assert.equal(await page.isVisible('#missed-repair-saved-result'),false);
-      if(status===409) {
-        await waitReview('stale');
-        assert(await page.isDisabled('#missed-repair-approval'));
-        await page.click('#inspect-saved-approvals');
-        assert.match(await page.inputValue('#approval-uuid'),/^[a-f0-9-]{36}$/);
-      } else {
-        assert(await page.isDisabled('#missed-repair-approval'));
-        assert.equal(await page.inputValue('#original-text'),'new passage');
-      }
-      await page.click('#nav-workspace');
-      if(await page.isVisible('#missed-repair-review')) await page.click('#dismiss-missed-repair');
-      await page.unroute('**/personal-corrections/episodes');
-    }
-    await page.unroute('**/personal-corrections/candidates');
+    // Live editor v3 pending retry/late-result checks live in prepared_editing.py.
+    // Historical v1/v2 inspection above stays read-only; no obsolete writer mock.
     await page.click('#nav-settings');
     await page.route('**/episodes?*',route=>route.fulfill({json:{episodes:[],next_cursor:null}}));
     await page.click('#approvals-latest');
@@ -289,8 +222,7 @@ const assert = require('node:assert/strict');
       'pending v2 exact/altered/absent after restart','lost v3 acknowledgement and exact retry',
       'reload volatile draft loss and read-only reconciliation','late detail/list isolation',
       'missing/deleted UUID ambiguity','privacy-safe unavailable errors','empty/error pages',
-      'frozen pending-v2 browser retry and late success/error retirement',
-      'code-only version conflict goes to read-only recovery',
+      'historical v2 recovery without restoring a legacy writer',
       'no processing/provider/delivery requests or recovery storage']}));
   } finally {await browser.close();}
 })().catch(e=>{console.error(e.stack);process.exit(1)});
