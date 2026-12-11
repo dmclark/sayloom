@@ -47,9 +47,9 @@ itself rather than being duplicated here.
 | --- | --- |
 | [Personal Corrections ownership and state portability decision](adr/0002-personal-corrections-ownership-and-state-portability.md) | Accepted ownership, explicit saving, isolation, portability and deletion boundaries; selected inspection-first contribution extends the retained Smart surface without activating implementation or changing internal dependency order. |
 | [Prospective activity history and reuse decision](adr/0003-prospective-activity-history-and-reuse-boundary.md) | Prospective private history, separate reuse authorization, historical-record separation, and managed history backup/restore/deletion requirements. Implementation mechanisms and activation remain separately gated. |
-| [Personal Corrections execution guide](personal-corrections-execution-guide.md) | Selected inspection-first contribution, approved provider-free first-increment design, preserved save/management controls and internal dependency order. No implementation phase is active; overall priority belongs to the product implementation plan. |
+| [Personal Corrections execution guide](personal-corrections-execution-guide.md) | Current live-owner map, bounded #209/#224/#211/#210 delivery status, preserved save/management controls and internal dependency order. #212 acceptance and broader privacy/history/activation remain outstanding; overall priority belongs to the product implementation plan. |
 | [Personal Corrections implementation specification](personal-corrections-implementation-spec.md) | Approved bounded contract and provider-free Original review/save technical design, with retained broader reuse, management/privacy and inheritance references. Broader design, operational decisions and acceptance remain outstanding; design approval selects no build work. |
-| [Product implementation plan](product-implementation-plan.md) | Selected inspection-first assistance, saved-correction influence and staged private history/review; interim #197 sequencing, history purpose/content boundaries and separate recording activation requirements, retained broader capabilities and independent acceptance gates. |
+| [Product implementation plan](product-implementation-plan.md) | Selected inspection-first assistance, merged bounded Prepared workflow and staged private history/review; retained #197 sequencing, history purpose/content boundaries and separate recording activation requirements. Bounded delivery does not complete #212 acceptance or #188 history/activation. |
 | [Unresolved findings contract](unresolved-findings-contract.md) | Owner-approved planned #197 supply, validation, binding and chosen-alternative behavior, finite generation budget, bounded completion gates and interim use before history. Not an implementation or execution authorization. |
 | [Provider response-screening protocol](provider-response-screening-protocol.md) | Reusable synthetic response-reliability procedure; each run needs fresh explicit privacy, spending and execution approval. Not application qualification or activation authority. |
 | [Raycast Target Management redesign implementation specification](raycast-target-management-implementation-spec.md) | Review-ready implementation contract for installed-application discovery, managed target lifecycle, readiness, safety, migration, and isolated real-device acceptance. |
@@ -62,11 +62,13 @@ itself rather than being duplicated here.
 | [Development screenshot](images/sayloom-development.png) | Supporting image used by the root README, not an authority. |
 | [Correction modes and fallback routing decision](adr/0001-correction-modes-and-fallback-routing.md) | Verified implementation and routing history. Its Conservative/Smart product boundary is superseded and must not authorize new work. |
 | [Automatic correction prototype specification](automatic-correction-prototype-spec.md) and [evaluation map](evaluation-mvp-map.md) | Deferred programme references with historical evaluation criteria; both Smart-evaluation toolchains are retired. No separate effectiveness assessment is required for ordinary use; the later [#197-specific completion gate](unresolved-findings-contract.md#completion-gates-and-deferred-evaluation) does not revive this programme. These files grant no current collection, provider, evaluation, or pilot authority. |
+| [Smart correction continuity and resilience specification](smart-correction-continuity-and-resilience-spec.md) | Parked design requiring reconciliation with the current Prepared workflow and provider decisions before any build selection. Retains its target requirements; it grants no implementation or operational authority. |
 
 ## Draft collateral
 
 | Document | Status |
 | --- | --- |
+| [Privacy-safe runtime diagnostics](runtime-diagnostics-spec.md) | Deferred draft/reference for #191, retaining confirmed scope decisions and proposed mechanics pending review; no implementation or operational authority. |
 | [Partner participant invitation](drafts/partner-participant-invitation.md) and [rendered PDF draft](drafts/partner-participant-invitation-draft.pdf) | Working draft with unresolved bracketed details; not participant-ready. |
 | [Partner demonstration](drafts/partner-demo.html) | Illustrative demonstration collateral, not efficacy evidence or authorization. |
 
@@ -74,6 +76,7 @@ itself rather than being duplicated here.
 
 | Document | Superseded or completed by |
 | --- | --- |
+| [Architecture review, September 24, 2026](archive/architecture-review-2026-09-24.html) | Historical deepening proposals for the then-current architecture, including retired Evidence Collection and automatic-strategy owners. Provenance only; not current ownership or authority to implement the proposals. |
 | [Contextual intended-wording repair research](archive/contextual-intended-wording-repair.md) | Historical exploratory findings dated 2026-10-09, with private wording omitted; not a selected strategy or current product authority. |
 | [Frozen provider-screening reference bundle](archive/provider-response-screening/README.md) | Historical synthetic fixtures, source configurations and non-executable runner; the current response-screening protocol governs separately authorized reuse. Historical approval/pricing fields grant no new execution permission. |
 | [Intended-meaning evidence collection contract](intended-meaning-evidence-collection-contract.md) | ADR-0002 and the live Personal Corrections direction. Retired historical contract retained at its current path; no live collection or participant-package tooling remains, and it grants no collection or evaluation authority. |
