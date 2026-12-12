@@ -23,7 +23,30 @@ from pathlib import Path
 from urllib import error, request
 from urllib.parse import urlencode
 
+module_directory = Path(__file__).absolute().parent
+if not (module_directory / "managed_backups.py").is_file() and (
+    module_directory.name == "scripts" and (module_directory.parent / "pyproject.toml").is_file()
+):
+    module_directory = module_directory.parent / "src/local_text"
+if not all(
+    (module_directory / name).is_file()
+    for name in ("managed_backups.py", "correction_deletion.py")
+):
+    raise SystemExit(
+        "Stable controller requires its pinned managed_backups.py and correction_deletion.py "
+        "siblings; use the reviewed source bundle or external adoption bootstrap"
+    )
+sys.path.insert(0, str(module_directory))
+
+from managed_backups import (  # noqa: E402 - source checkout or pinned installed bundle
+    SafetyStore,
+    require_maintenance,
+    retention_days,
+    utc_now,
+)
+
 STABLE_PROTOCOL = 2
+MANAGED_BACKUP_PROTOCOL = 1
 PORT = 7532
 UPSTREAM = "https://github.com/dmclark/sayloom.git"
 DEFAULT_ROOT = Path.home() / ".local/share/local-text/stable-runtime"
@@ -31,6 +54,7 @@ DEFAULT_CHECKOUT = Path.home() / ".local/share/local-text/stable-checkout"
 DEFAULT_DATABASE = Path.home() / ".local/share/local-text/stable/local-text.sqlite3"
 DEFAULT_CONFIGURATION = Path.home() / ".config/local-text/stable/environment.json"
 CONFIGURATION_KEYS = {
+    "LOCAL_TEXT_MANAGED_BACKUP_RETENTION_DAYS",
     "LOCAL_TEXT_GEMINI_API_KEY",
     "LOCAL_TEXT_GEMINI_MODEL",
     "LOCAL_TEXT_GEMINI_QUOTA_GROUP_ID",
@@ -139,6 +163,7 @@ def configuration(path: Path) -> dict:
         key not in CONFIGURATION_KEYS or not isinstance(value, str) for key, value in values.items()
     ):
         fail("Stable configuration accepts only documented provider/model string settings")
+    retention_days(values, utc_now())
     return values
 
 
@@ -358,6 +383,7 @@ def write_plist(root: Path, installed: dict, previous: dict | None = None) -> Pa
 
 
 def start_service(root: Path, installed: dict) -> None:
+    require_maintenance(Path(installed["database"]))
     port = installed.get("port", PORT)
     state = service_status(root, installed)
     if state["state"] == "loaded":
@@ -383,6 +409,7 @@ def start_service(root: Path, installed: dict) -> None:
 
 
 def launch(root: Path, installed: dict) -> None:
+    require_maintenance(Path(installed["database"]))
     if (root / "maintenance.json").exists():
         record = read_json(root / "maintenance.json")
         if (
@@ -552,6 +579,7 @@ def install(root: Path, arguments: argparse.Namespace) -> None:
     label = "local.local-text.stable." + hashlib.sha256(str(root).encode()).hexdigest()[:12]
     installed = {
         "protocol": STABLE_PROTOCOL,
+        "managed_backup_protocol": MANAGED_BACKUP_PROTOCOL,
         "controller_python": str(Path(sys.executable).resolve()),
         "commit": commit,
         "port": port,
@@ -602,8 +630,14 @@ def install(root: Path, arguments: argparse.Namespace) -> None:
     if not arguments.initialize:
         validate_application(installed, checkout)
     require_checkout(installed)
-    shutil.copyfile(checkout / "scripts/stable.py", root / "stable.py")
-    os.chmod(root / "stable.py", 0o700)
+    write_private(root / "stable.py", (checkout / "scripts/stable.py").read_text(), 0o700)
+    write_private(
+        root / "managed_backups.py", (checkout / "src/local_text/managed_backups.py").read_text()
+    )
+    write_private(
+        root / "correction_deletion.py",
+        (checkout / "src/local_text/correction_deletion.py").read_text(),
+    )
     entry = root / "stable"
     entry.write_text(command_entry(root, installed))
     entry.chmod(0o700)
@@ -686,6 +720,8 @@ def update_plan(installed: dict, candidate: str, seed: bool, *, rebuilding: bool
     controller = git(checkout, "show", f"{candidate}:scripts/stable.py")
     if assignment(controller, "STABLE_PROTOCOL") != STABLE_PROTOCOL:
         fail("candidate launcher protocol requires a separately reviewed installation")
+    if assignment(controller, "MANAGED_BACKUP_PROTOCOL") != MANAGED_BACKUP_PROTOCOL:
+        fail("candidate cannot enforce managed backup safety")
     changed = git(
         checkout,
         "diff",
@@ -760,22 +796,17 @@ def candidate_source(root: Path, checkout: Path, candidate: str):
 
 
 def backup_database(root: Path, database: Path) -> Path:
-    destination = root / "backups" / f"{time.time_ns()}.sqlite3"
-    destination.parent.mkdir(mode=0o700, exist_ok=True)
-    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as source:
-        with sqlite3.connect(destination) as backup:
-            source.backup(backup)
-            if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                fail("SQLite backup integrity verification failed")
-    destination.chmod(0o600)
-    if database_revision(destination) != database_revision(database):
-        fail("SQLite backup revision verification failed")
-    return destination
+    installed = load_installation(root)
+    days = retention_days(configuration(Path(installed["configuration"])), utc_now())
+    with SafetyStore.for_database(database).operation(create=True) as safety:
+        safety.reconcile_database(database)
+        return safety.capture_database(database, days=days)
 
 
 def backup_installation(
     root: Path, installed: dict, record: dict, source_checkout: Path | None = None
 ) -> None:
+    retention_days(configuration(Path(installed["configuration"])), utc_now())
     destination = root / "backups" / f"{time.time_ns()}-installation"
     destination.mkdir(mode=0o700, parents=True)
     record["preservation"] = str(destination)
@@ -796,10 +827,16 @@ def backup_installation(
     files = {
         "installation.json": root / "installation.json",
         "controller.py": root / "stable.py",
+        "managed_backups.py": root / "managed_backups.py",
+        "correction_deletion.py": root / "correction_deletion.py",
         "stable": root / "stable",
         "launch.plist": Path(installed["plist"]),
-        "configuration": Path(installed["configuration"]),
     }
+    with SafetyStore.for_database(Path(installed["database"])).operation() as safety:
+        days = retention_days(configuration(Path(installed["configuration"])), utc_now())
+        record["configuration_backup"] = str(safety.capture_files(
+            [Path(installed["configuration"])], days=days
+        )[0])
     for name, path in files.items():
         if path.is_symlink():
             fail(f"cannot preserve symlinked installation artifact: {name}")
@@ -821,6 +858,7 @@ def backup_installation(
         "installation": installed,
         "schema": database_revision(Path(record["backup"])),
         "database_backup": record["backup"],
+        "configuration_backup": record["configuration_backup"],
         "checkout_commit": original_head,
         "source_commit": installed["commit"],
         "retained_environment": installed["python"],
@@ -837,6 +875,13 @@ def backup_installation(
 
 def verify_preservation(destination: Path) -> dict:
     metadata = read_json(destination / "recovery.json")
+    database = Path(metadata["installation"]["database"])
+    with SafetyStore.for_database(database).operation() as safety:
+        safety.reconcile_database(database)
+        safety.snapshot(Path(metadata["database_backup"]))
+        if not metadata.get("configuration_backup"):
+            fail("legacy recovery configuration requires reviewed reconciliation")
+        safety.snapshot(Path(metadata["configuration_backup"]))
     for name, expected in metadata["sha256"].items():
         if hashlib.sha256((destination / name).read_bytes()).hexdigest() != expected:
             fail("retained installation backup failed integrity verification")
@@ -888,6 +933,15 @@ def activate(root: Path, installed: dict, record: dict, controller: Path | None 
         (controller or Path(installed["checkout"]) / "scripts/stable.py").read_text(),
         0o700,
     )
+    write_private(
+        root / "managed_backups.py",
+        (Path(installed["checkout"]) / "src/local_text/managed_backups.py").read_text(),
+    )
+    write_private(
+        root / "correction_deletion.py",
+        (Path(installed["checkout"]) / "src/local_text/correction_deletion.py").read_text(),
+    )
+    installed["managed_backup_protocol"] = MANAGED_BACKUP_PROTOCOL
     write_private(root / "stable", command_entry(root, installed), 0o700)
     write_json(root / "installation.json", installed)
     start_service(root, installed)
@@ -1074,6 +1128,8 @@ def update(
             Path(installed["checkout"]), installed["upstream"], installed["commit"]
         )
     if fetched["updates"] == "current" and replacement is None:
+        retention_days(configuration(Path(installed["configuration"])), utc_now())
+        require_maintenance(Path(installed["database"]))
         print(json.dumps({"updates": "current", "health": health(installed.get("port", PORT))}))
         return
     if fetched["updates"] not in {"behind", "current"}:
@@ -1083,6 +1139,8 @@ def update(
     if replacement:
         planning["python"] = sys.executable
     plan = update_plan(planning, candidate, arguments.seed, rebuilding=replacement is not None)
+    retention_days(configuration(Path(installed["configuration"])), utc_now())
+    require_maintenance(Path(installed["database"]))
     print("[Stable update] Looking up exact-commit Linux CI", file=sys.stderr, flush=True)
     eligibility = linux_ci(installed["upstream"], candidate)
     print(
@@ -1155,14 +1213,14 @@ def update(
                 phase("Backing up and rehearsing on a copy")
                 progress(root, record, "backing_up")
                 progress(root, record, "rehearsing")
-                with tempfile.TemporaryDirectory(prefix="rehearsal-", dir=root) as directory:
-                    rehearsal = Path(directory) / "database.sqlite3"
-                    shutil.copyfile(backup, rehearsal)
-                    if plan["migrations"]:
-                        admin(prepared, source, "migrate", rehearsal)
-                    if arguments.seed:
-                        admin(prepared, source, "seed", rehearsal)
-                    validate_application({**prepared, "database": str(rehearsal)}, source)
+                with SafetyStore.for_database(Path(installed["database"])).operation() as safety:
+                    safety.reconcile_database(Path(installed["database"]))
+                    with safety.rehearsal(backup) as rehearsal:
+                        if plan["migrations"]:
+                            admin(prepared, source, "migrate", rehearsal)
+                        if arguments.seed:
+                            admin(prepared, source, "seed", rehearsal)
+                        validate_application({**prepared, "database": str(rehearsal)}, source)
             else:
                 validate_application(prepared, source)
             require_checkout({**planning, "commit": candidate} if replacement else installed)
@@ -1212,12 +1270,20 @@ def update(
 
 
 def recover(root: Path, installed: dict, arguments: argparse.Namespace) -> None:
+    days = retention_days(configuration(Path(installed["configuration"])), utc_now())
     path = root / "maintenance.json"
     if not path.exists():
         path = root / "last-update.json"
     if not path.exists():
         fail("no update recovery record exists")
     record = read_json(path)
+    store = SafetyStore.for_database(Path(installed["database"]))
+    if (store.root / "restore-intent.json").exists():
+        if not confirm("Reconcile an interrupted restore while Stable is stopped?", arguments.yes):
+            return
+        stop_service(root, installed)
+        with store.operation() as safety:
+            safety.reconcile_stopped_restore(Path(installed["database"]))
     if record.get("preservation"):
         if (Path(record["preservation"]) / "recovery.json").exists():
             verify_preservation(Path(record["preservation"]))
@@ -1264,6 +1330,17 @@ def recover(root: Path, installed: dict, arguments: argparse.Namespace) -> None:
         fail("this update has no database backup")
     if arguments.restore_backup and selected["database"] != installed["database"]:
         fail("selected runtime uses a retained separate database; recover without --restore-backup")
+    controller = git(checkout, "show", f"{selected['commit']}:scripts/stable.py")
+    if assignment(controller, "MANAGED_BACKUP_PROTOCOL") != MANAGED_BACKUP_PROTOCOL:
+        fail("selected recovery controller cannot enforce managed backup safety")
+    expected_revision = assignment(
+        git(checkout, "show", f"{selected['commit']}:src/local_text/database.py"), "SCHEMA_REVISION"
+    )
+    if arguments.restore_backup:
+        with SafetyStore.for_database(Path(installed["database"])).operation() as safety:
+            safety.reconcile_database(Path(installed["database"]))
+            if safety.snapshot(Path(backup))["schema_revision"] != expected_revision:
+                fail("backup schema requires explicit supported staging migration")
     if (
         arguments.use == "previous"
         and record.get("data_mutated")
@@ -1291,35 +1368,23 @@ def recover(root: Path, installed: dict, arguments: argparse.Namespace) -> None:
         backup = record["backup"]
     if arguments.restore_backup:
         database = Path(installed["database"])
-        try:
-            preserved = backup_database(root, database)
-        except (sqlite3.Error, RuntimeError):
-            # A failed migration may leave no readable revision, or corrupt SQLite.
-            # Preserve the stopped database and its journals without requiring valid schema.
-            preserved = root / "backups" / f"{time.time_ns()}-damaged"
-            preserved.mkdir(mode=0o700, parents=True)
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                original = Path(str(database) + suffix)
-                if original.exists():
-                    destination = preserved / ("database.sqlite3" + suffix)
-                    shutil.copyfile(original, destination)
-                    destination.chmod(0o600)
-        record["before_restore"] = str(preserved)
-        progress(root, record, "restoring_database")
-        with sqlite3.connect(Path(backup).as_uri() + "?mode=ro", uri=True) as source:
-            if source.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                fail("recovery backup failed integrity verification")
-            # Prepare beside the original for an atomic same-filesystem replacement.
-            with tempfile.TemporaryDirectory(prefix="restore-", dir=database.parent) as directory:
-                replacement = Path(directory) / "database.sqlite3"
-                with sqlite3.connect(replacement) as destination:
-                    source.backup(destination)
-                replacement.chmod(0o600)
-                with replacement.open("rb") as output:
-                    os.fsync(output.fileno())
-                for suffix in ("-wal", "-shm", "-journal"):
-                    Path(str(database) + suffix).unlink(missing_ok=True)
-                replacement.replace(database)
+        with SafetyStore.for_database(database).operation() as safety:
+            safety.reconcile_database(database)
+            safety.snapshot(Path(backup))
+            try:
+                preserved = [safety.capture_database(database, days=days)]
+            except (sqlite3.Error, RuntimeError):
+                # Preserve damaged content and sidecars without treating it as a
+                # restorable SQLite snapshot or copying the deletion journal.
+                originals = [
+                    Path(str(database) + suffix) for suffix in ("", "-wal", "-shm", "-journal")
+                    if Path(str(database) + suffix).exists()
+                ]
+                preserved = safety.capture_files(originals, days=days)
+            record["before_restore"] = str(preserved[0])
+            record["before_restore_members"] = [str(path) for path in preserved]
+            progress(root, record, "restoring_database")
+            safety.restore_database(Path(backup), database, expected_revision=expected_revision)
     git(checkout, "reset", "--keep", selected["commit"])
     if record.get("initialization"):
         admin(selected, checkout, "migrate")
@@ -1327,11 +1392,11 @@ def recover(root: Path, installed: dict, arguments: argparse.Namespace) -> None:
     elif arguments.use == "candidate":
         pending = probe(selected, checkout)["migrations"]
         if pending:
-            with tempfile.TemporaryDirectory(prefix="recovery-rehearsal-", dir=root) as directory:
-                rehearsal = Path(directory) / "database.sqlite3"
-                shutil.copyfile(backup, rehearsal)
-                admin(selected, checkout, "migrate", rehearsal)
-                validate_application({**selected, "database": str(rehearsal)}, checkout)
+            with SafetyStore.for_database(Path(selected["database"])).operation() as safety:
+                safety.reconcile_database(Path(selected["database"]))
+                with safety.rehearsal(Path(backup)) as rehearsal:
+                    admin(selected, checkout, "migrate", rehearsal)
+                    validate_application({**selected, "database": str(rehearsal)}, checkout)
             record["data_mutated"] = True
             progress(root, record, "migrating")
             admin(selected, checkout, "migrate")
@@ -1634,8 +1699,18 @@ def clean_install(root: Path, arguments: argparse.Namespace) -> None:
     prior_transaction = root / "maintenance.json"
     interrupted = read_json(prior_transaction) if prior_transaction.exists() else None
     installed = load_installation(root)
-    replacement, fetched = acquire_replacement(root, installed)
-    candidate = fetched["candidate"]
+    preparation = root / "clean-install-preparation.json"
+    pending = read_json(preparation) if preparation.exists() else None
+    if pending is not None:
+        if pending["previous"] != installed or pending["interrupted"] != interrupted:
+            fail("prepared clean installation no longer matches the original; inspect recovery")
+        prepared = pending["candidate"]
+        replacement = Path(prepared["checkout"])
+        candidate = prepared["commit"]
+        require_checkout(prepared)
+    else:
+        replacement, fetched = acquire_replacement(root, installed)
+        candidate = fetched["candidate"]
     if arguments.adoption_revision and candidate != arguments.adoption_revision:
         fail("clean-install candidate differs from the reviewed bootstrap pin")
     if (
@@ -1644,7 +1719,10 @@ def clean_install(root: Path, arguments: argparse.Namespace) -> None:
     ):
         fail("clean installation requires the supported candidate launcher protocol")
     database = Path(installed["database"])
-    fresh = database.with_name(f"{database.stem}-clean-{uuid.uuid4().hex}{database.suffix}")
+    fresh = (
+        Path(prepared["database"]) if pending is not None
+        else database.with_name(f"{database.stem}-clean-{uuid.uuid4().hex}{database.suffix}")
+    )
     print(
         f"Clean installation preview: {root}\nCandidate: {candidate}\n"
         f"Fresh database with reset application settings: {fresh}\n"
@@ -1658,11 +1736,6 @@ def clean_install(root: Path, arguments: argparse.Namespace) -> None:
         arguments.confirm_clean_install,
     ):
         fail("clean installation cancelled; original database/runtime/configuration preserved")
-    if interrupted is not None:
-        retained = root / "backups" / f"{uuid.uuid4().hex}-transaction.json"
-        retained.parent.mkdir(mode=0o700, exist_ok=True)
-        write_json(retained, interrupted)
-        print(f"Previous interrupted transaction and its recovery locations retained at {retained}")
     record = {
         "previous": installed,
         "candidate": None,
@@ -1671,22 +1744,22 @@ def clean_install(root: Path, arguments: argparse.Namespace) -> None:
         "clean_install": True,
         "adoption": installed["protocol"] == 1,
     }
-    stage = root / "staging" / uuid.uuid4().hex
-    stage.mkdir(mode=0o700, parents=True)
-    selected = argparse.Namespace(
-        checkout=replacement,
-        pinned_commit=candidate,
-        database=fresh,
-        configuration=Path(installed["configuration"]),
-        raycast_directory=stage / "commands",
-        port=installed.get("port", PORT),
-        upstream=installed["upstream"],
-        reuse_existing=True,
-        initialize=True,
-        yes=True,
-        preparing_replacement=True,
-    )
-    with preparing(root, record):
+    if pending is None:
+        stage = root / "staging" / uuid.uuid4().hex
+        stage.mkdir(mode=0o700, parents=True)
+        selected = argparse.Namespace(
+            checkout=replacement,
+            pinned_commit=candidate,
+            database=fresh,
+            configuration=Path(installed["configuration"]),
+            raycast_directory=stage / "commands",
+            port=installed.get("port", PORT),
+            upstream=installed["upstream"],
+            reuse_existing=True,
+            initialize=True,
+            yes=True,
+            preparing_replacement=True,
+        )
         install(stage, selected)
         prepared = load_installation(stage)
         Path(prepared["plist"]).unlink()
@@ -1703,10 +1776,33 @@ def clean_install(root: Path, arguments: argparse.Namespace) -> None:
             str(root),
             "serve",
         ]
-        record["candidate"] = prepared
-        eligibility = linux_ci(installed["upstream"], candidate)
-        if not eligibility["eligible"]:
-            fail(eligibility["blocker"])
+        write_json(preparation, {
+            "previous": installed, "candidate": prepared, "interrupted": interrupted,
+        })
+    # Preparation must survive a readiness refusal without publishing the new
+    # installation, stopping the original, or replacing an interrupted transaction.
+    validate_application(prepared, replacement)
+    try:
+        require_maintenance(fresh)
+    except (OSError, RuntimeError):
+        print(
+            f"Fresh state prepared at {fresh}; original installation preserved. "
+            "Use the installed managed-backup maintenance controller to explicitly register "
+            "this database, then wait for successful maintenance (or explicitly run it). "
+            "Retry --clean-install --confirm-clean-install to resume this same preparation.",
+            file=sys.stderr,
+        )
+        raise
+    eligibility = linux_ci(installed["upstream"], candidate)
+    if not eligibility["eligible"]:
+        fail(eligibility["blocker"])
+    if interrupted is not None:
+        retained = root / "backups" / f"{uuid.uuid4().hex}-transaction.json"
+        retained.parent.mkdir(mode=0o700, exist_ok=True)
+        write_json(retained, interrupted)
+        print(f"Previous interrupted transaction and its recovery locations retained at {retained}")
+    record["candidate"] = prepared
+    with preparing(root, record):
         progress(root, record, "stopping")
         stop_service(root, installed)
         backup_installation(root, installed, record, replacement)
@@ -1714,6 +1810,7 @@ def clean_install(root: Path, arguments: argparse.Namespace) -> None:
         if not eligibility["eligible"]:
             fail(eligibility["blocker"])
         activate(root, prepared, record)
+    preparation.unlink()
     print(
         f"Fresh Stable is healthy; original database remains at {database}. "
         f"Private backups retained at {record['preservation']}."
@@ -1904,6 +2001,7 @@ def main() -> None:
                     require_checkout(installed)
                     validate_application(installed, Path(installed["checkout"]))
                     if arguments.command == "restart":
+                        require_maintenance(Path(installed["database"]))
                         stop_service(root, installed)
                     start_service(root, installed)
     except (

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from managed_backup_fixtures import prepare_maintenance
 
 REPOSITORY_ROOT = Path(__file__).parent.parent
 
@@ -1585,6 +1586,8 @@ def test_prune_apply_preserves_worktree_and_state_when_runner_does_not_stop(
 def test_activate_swaps_the_raycast_port_and_repoints_installed_aliases(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", os.environ["PATH"])
     state_root = tmp_path / "states"
     selected_port = unused_port()
     assert (
@@ -1609,6 +1612,10 @@ def test_activate_swaps_the_raycast_port_and_repoints_installed_aliases(
     finally:
         sys.path.remove(scripts)
     restarted = []
+    development_state = sys.modules[module.state_configuration.__module__]
+    monkeypatch.setattr(
+        development_state, "DEFAULT_CONFIG_ROOT", tmp_path / "home/.config/local-text/development"
+    )
     monkeypatch.setattr(module, "verify_repository", lambda: None)
     monkeypatch.setattr(
         module, "restart", lambda state, **_arguments: restarted.append(state)
@@ -1621,6 +1628,7 @@ def test_activate_swaps_the_raycast_port_and_repoints_installed_aliases(
             (raycast_directory / f"dev-{source.name}").symlink_to(old_checkout / source.name)
 
     selected = module.load_state(state_root, "selected")
+    prepare_maintenance(Path(selected.state_directory) / "local-text.sqlite3", Path.home())
     module.activate(state_root, selected, raycast_directory=raycast_directory)
 
     assert module.load_state(state_root, "selected").port == 7523
@@ -2068,6 +2076,8 @@ def test_runtime_environment_passes_supported_runtime_configuration(
     capsys: pytest.CaptureFixture[str],
     providers: tuple[str, ...],
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", os.environ["PATH"])
     state_root = tmp_path / "states"
     assert run_dev(state_root, "create", "selected").returncode == 0
     manifest = json.loads((state_root / "selected/state.json").read_text())
@@ -2129,6 +2139,7 @@ def test_runtime_environment_passes_supported_runtime_configuration(
         raise RuntimeError("execution intercepted")
 
     monkeypatch.setattr(module.os, "execve", capture_execve)
+    prepare_maintenance(state_root / "selected/local-text.sqlite3", Path.home())
     monkeypatch.setattr(
         sys,
         "argv",

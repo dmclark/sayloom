@@ -250,11 +250,14 @@ file. Live deletion does not immediately delete every backup copy; deleted wordi
 may remain until expiry. User-created exports remain outside managed deletion.
 Protection, override scope/allowlists, legacy deadlines, expiry while stopped and
 deletion-safe restore must be specified and verified before activation. Restore
-must not silently reactivate deleted corrections. Recommend creation-based expiry
-that copy/restore or default changes cannot silently extend; the exact mechanism,
-setting name and any additional deletion bookkeeping are not owner-approved
-implementation details. Do not introduce hidden private-text audit copies or claim
-physical SQLite free-page/WAL erasure. This policy supersedes older undecided
+must not silently reactivate deleted corrections. The subsequently approved
+[managed backup mechanisms](managed-backups.md) define frozen creation-based
+deadlines, `LOCAL_TEXT_MANAGED_BACKUP_RETENTION_DAYS`, a text-free deletion journal
+with a persistent generation floor, hourly logged-in/awake maintenance and
+preserve/refuse handling for unknown legacy holdings. Copy/restore or default
+changes cannot extend existing deadlines. Operational setup and #212 combined
+acceptance remain separately gated. Do not introduce hidden private-text audit
+copies or claim physical SQLite free-page/WAL erasure. This policy supersedes older undecided
 omit/purge/retain alternatives below, not ADR-0003's separate history contract.
 
 ### Retained invariants and open implementation decisions

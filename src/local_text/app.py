@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 import re
+import sqlite3
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC
@@ -40,7 +41,10 @@ from local_text.config import Profile, Settings, load_settings
 from local_text.correction_alignment import ComparisonLimit, comparison_work
 from local_text.correction_evidence import CorrectionEvidence, derive_evidence
 from local_text.database import ApplicationDatabase
+from local_text.managed_backups import SafetyError
 from local_text.personal_corrections import (
+    ConfirmedDeletion,
+    DeletionPreconditions,
     PersonalCorrectionConflictError,
     PersonalCorrectionError,
     PersonalCorrectionNotFoundError,
@@ -438,6 +442,37 @@ def create_app(
 
     @application.middleware("http")
     async def correction_comparison_budget(request: Request, call_next):
+        deletion_path = re.fullmatch(
+            r"/api/personal-corrections/entries/[^/]+(?:/aliases/[^/]+)?(/deletion-preview)?",
+            request.url.path,
+        )
+        if deletion_path and (
+            request.method == "DELETE" or (request.method == "POST" and deletion_path.group(1))
+        ):
+            try:
+                media = request.headers.get("content-type", "").lower().replace(" ", "")
+                if (
+                    media not in ("application/json", "application/json;charset=utf-8")
+                    or request.headers.get("content-encoding") is not None
+                ):
+                    raise ValueError
+                body = bytearray()
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > 1024:
+                        return JSONResponse(
+                            {"detail": {"code": "request_too_large"}},
+                            status_code=413,
+                            headers={"Cache-Control": "no-store"},
+                        )
+                    body.extend(chunk)
+                strict_json_object(body.decode("utf-8"))
+                request._body = bytes(body)
+            except (ValueError, RecursionError):
+                return JSONResponse(
+                    {"detail": {"code": "invalid_personal_correction_request"}},
+                    status_code=422,
+                    headers={"Cache-Control": "no-store"},
+                )
         if request.method == "POST" and request.url.path in (
             "/api/personal-corrections/candidates",
             "/api/personal-corrections/episodes",
@@ -493,9 +528,7 @@ def create_app(
                 result.headers["Cache-Control"] = "no-store"
                 return result
         result = await call_next(request)
-        if request.url.path == "/api/personal-corrections/episodes" or request.url.path.startswith(
-            "/api/personal-corrections/episodes/"
-        ):
+        if request.url.path.startswith("/api/personal-corrections"):
             result.headers["Cache-Control"] = "no-store"
         return result
 
@@ -653,6 +686,83 @@ def create_app(
             **personal_correction_response(personal_corrections.read()),
             "application_instance_id": personal_corrections.application_instance_id,
         }
+
+    @application.get("/api/personal-corrections/export")
+    def export_personal_corrections() -> Response:
+        require_configuration(require_prompt=False)
+        try:
+            snapshot = personal_corrections.export()
+        except (SQLAlchemyError, ValueError) as exc:
+            raise HTTPException(
+                503,
+                detail={"code": "personal_correction_export_unavailable"},
+                headers={"Cache-Control": "no-store"},
+            ) from exc
+        return JSONResponse(
+            snapshot,
+            media_type="application/vnd.local-text.personal-corrections+json;version=2",
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="personal-corrections-v2.json"',
+            },
+        )
+
+    def deletion_response(entry_id, request, response, *, alias_id=None, confirm=False):
+        require_configuration(require_prompt=False)
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            action = (
+                personal_corrections.delete if confirm else personal_corrections.deletion_preview
+            )
+            return action(entry_id, request, alias_id=alias_id)
+        except PersonalCorrectionError as exc:
+            personal_correction_failure(exc)
+        except (SafetyError, SQLAlchemyError, sqlite3.Error, OSError, ValueError) as exc:
+            raise HTTPException(
+                503,
+                detail={
+                    "code": "personal_correction_deletion_unavailable",
+                    "message": "The deletion outcome is unknown. Reload current corrections "
+                    "and read-only approval detail before taking further action.",
+                },
+                headers={"Cache-Control": "no-store"},
+            ) from exc
+
+    @application.post("/api/personal-corrections/entries/{entry_id}/deletion-preview")
+    def preview_entry_deletion(
+        entry_id: str,
+        request: DeletionPreconditions,
+        response: Response,
+    ) -> dict[str, object]:
+        return deletion_response(entry_id, request, response)
+
+    @application.post(
+        "/api/personal-corrections/entries/{entry_id}/aliases/{alias_id}/deletion-preview"
+    )
+    def preview_alias_deletion(
+        entry_id: str,
+        alias_id: str,
+        request: DeletionPreconditions,
+        response: Response,
+    ) -> dict[str, object]:
+        return deletion_response(entry_id, request, response, alias_id=alias_id)
+
+    @application.delete("/api/personal-corrections/entries/{entry_id}")
+    def delete_entry(
+        entry_id: str,
+        request: ConfirmedDeletion,
+        response: Response,
+    ) -> dict[str, object]:
+        return deletion_response(entry_id, request, response, confirm=True)
+
+    @application.delete("/api/personal-corrections/entries/{entry_id}/aliases/{alias_id}")
+    def delete_alias(
+        entry_id: str,
+        alias_id: str,
+        request: ConfirmedDeletion,
+        response: Response,
+    ) -> dict[str, object]:
+        return deletion_response(entry_id, request, response, alias_id=alias_id, confirm=True)
 
     @application.put("/api/personal-corrections/profile")
     def update_personal_correction_profile(

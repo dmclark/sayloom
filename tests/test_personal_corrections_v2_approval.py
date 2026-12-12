@@ -111,6 +111,42 @@ def populated_v2(path):
     return database, payload
 
 
+def test_marker_upgrade_preserves_populated_v2_and_refuses_lossy_downgrade(tmp_path):
+    database, payload = populated_v2(tmp_path / "markers.sqlite3")
+    config = _alembic_config(database.url)
+    command.upgrade(config, "head")
+    store = PersonalCorrectionStore(database)
+    exported = store.export()["profile"]
+    assert exported["authorization_generation"] == 7
+    historical = exported["episodes"][0]
+    assert historical["approval_id"] == payload["approval_id"]
+    assert historical["original_text"] is None
+    assert historical["mappings"][0]["saved_entry_revision"] is None
+    assert historical["mappings"][0]["occurrences"] is None
+    from local_text.correction_deletion import marker_generation
+
+    record = {
+        "operation_id": str(uuid4()),
+        "lineage_id": str(uuid4()),
+        "sequence": 1,
+        "generation_floor": 8,
+    }
+    with sqlite3.connect(database.path) as connection:
+        assert marker_generation(connection, record) is None
+        connection.execute(
+            "INSERT INTO personal_correction_deletion_markers VALUES (?, ?, ?, ?)",
+            tuple(record.values()),
+        )
+        assert marker_generation(connection, record) == 8
+        with pytest.raises(ValueError, match="mismatch"):
+            marker_generation(connection, {**record, "lineage_id": str(uuid4())})
+    before = snapshot(database.path)
+    with pytest.raises(RuntimeError, match="deletion"):
+        command.downgrade(config, "0008_personal_corrections_v3")
+    assert snapshot(database.path) == before
+    assert store.export()["profile"] == exported
+
+
 def test_populated_v2_upgrade_preserves_unknown_fields_and_exact_receipt(tmp_path):
     database, payload = populated_v2(tmp_path / "synthetic.sqlite3")
     # Query v2 rows with today's model only after adding v3 nullable columns; obtain

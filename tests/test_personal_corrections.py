@@ -23,7 +23,7 @@ from local_text.personal_corrections import (
 )
 
 PREDECESSOR_REVISION = "0003_unified_preparation_default"
-PERSONAL_CORRECTIONS_REVISION = "0008_personal_corrections_v3"
+PERSONAL_CORRECTIONS_REVISION = "0009_correction_deletion_markers"
 
 
 def migrated_database(path: Path) -> ApplicationDatabase:
@@ -493,7 +493,8 @@ def test_local_api_manages_profile_entries_and_returns_stale_conflicts(
     stale = client.put(f"/api/personal-corrections/entries/{entry_id}", json=update)
     assert stale.status_code == 409
     assert stale.json()["detail"]["code"] == "stale_personal_correction_revision"
-    assert client.delete(f"/api/personal-corrections/entries/{entry_id}").status_code == 405
+    # Deletion exists, but cannot proceed without its confirmed preview/preconditions.
+    assert client.delete(f"/api/personal-corrections/entries/{entry_id}").status_code == 422
 
     disabled = client.put("/api/personal-corrections/profile", json={
         "enabled": False, "expected_authorization_generation": 4,
