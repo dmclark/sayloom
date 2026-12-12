@@ -1,6 +1,6 @@
 # Sayloom product implementation plan
 
-- **Status:** Bounded saved-correction contract and provider-free Original review/save technical design owner-approved; no saved-correction build work selected; broader design and operational decisions outstanding
+- **Status:** Bounded Prepared workflow delivered through #209/#224/#211/#210; #212 affected-feature acceptance and #188 history/activation remain outstanding, alongside #134/#135 privacy and operational prerequisites
 - **Audience:** Product, design, engineering, research, and delivery contributors
 - **Product authority:** [`PRODUCT.md`](../PRODUCT.md)
 - **Architecture decision:** [ADR-0002](adr/0002-personal-corrections-ownership-and-state-portability.md)
@@ -16,8 +16,8 @@ implementation follows the issue order below and completes affected checks
 before advancing.
 
 The current product already provides Conservative source-preserving preparation, provider
-routing, editable Original text, a generated result named Prepared,
-explicit Outgoing selection, fail-open behavior, prompt versions, inspectable
+routing, editable Original and Prepared text, optional explicit correction saving,
+Prepared as Outgoing without a separate selector, fail-open behavior, prompt versions, inspectable
 failures, local Raycast delivery, and a bounded single-method Smart path with
 server-derived repair metadata. A partial local Personal Corrections foundation
 also exists. Complete meaning-bearing change review, live Personal Corrections,
@@ -36,7 +36,8 @@ owns the exact replacement requirements and open decisions. Start from current
 Prepared or the whole Original, never a selected fragment. Prepared is Outgoing;
 copying/delivery stay explicit. Eligible manual corrections and explicitly
 accepted suggestions default checked; only **Save selected corrections** saves.
-Replace the confirmation step, outgoing selector and Original-footer review path.
+The delivered workflow replaces the confirmation step, outgoing selector and
+Original-footer review path.
 Older Original-first, two-path and unchecked-default clauses below are earlier
 planning/implementation references, not requirements to preserve those controls.
 Save authorization, binding, privacy and history/reuse safeguards remain intact.
@@ -44,7 +45,12 @@ Save authorization, binding, privacy and history/reuse safeguards remain intact.
 #209 retains backend validation, #210 owns unified browser reconciliation, #211
 retains read-only approval recovery and #212 owns affected-feature acceptance.
 #224 owns the new backend Original/provenance/named-replacement contract, receipt
-constraints and migration/pending-v2 cutover. The selected
+constraints and migration/pending-v2 cutover. These bounded deliveries are merged:
+[#209 via PR #225](https://github.com/dmclark/sayloom/pull/225),
+[#224 via PR #226](https://github.com/dmclark/sayloom/pull/226),
+[#211 via PR #227](https://github.com/dmclark/sayloom/pull/227), and
+[#210 via PR #229](https://github.com/dmclark/sayloom/pull/229).
+They do not establish #212 acceptance or #188 history/activation completion. The selected
 [Prepared engineering contracts](personal-corrections-implementation-spec.md#prepared-engineering-contracts)
 define shared comparison/evidence limits and lineage across #209/#210/#224;
 #210/#211 consume #224's contract and #212 follows all three. #135 owns retention
@@ -57,8 +63,8 @@ Finalized policies supersede conflicting older clauses below: ambiguous changes
 need manual recognition-repair designation in optional details; generated repairs
 start unchecked and unknown/style-only changes remain ineligible. Whole selected
 Original replacement is unprompted, with fresh passage identity even for identical
-wording; other discard warnings default on and are switchable off, mechanism/UI
-deferred. Pending approvals remain immutable and stale results cannot overwrite
+wording; other discard warnings default on and are switchable off in the delivered
+#210 interaction. Pending approvals remain immutable and stale results cannot overwrite
 new wording. Deliberately empty Prepared is empty Outgoing. Persistent draft
 recovery is deferred; unsaved editing/payloads stay in memory and can be lost on
 crash/completed reload.
@@ -74,8 +80,9 @@ representation, not edit location or proven contextual usefulness.
 Protected managed backups now have a 30-day default with configuration-file override;
 live deletion may leave wording until expiry and user exports remain outside scope.
 Legacy deadlines, stopped-service expiry and deletion-safe restore require design/
-verification. V3 API/receipt design, per-episode Original, exact retries and the
-no-new-v2-writes cutover are now specified, not implemented or performance-proven.
+verification. V3 API/receipts, per-episode Original, exact retries and the
+no-new-v2-writes cutover are implemented in the bounded deliveries above;
+this status does not establish performance or affected-feature acceptance.
 Exact committed pending-v2 retries reconcile read-only; absent UUIDs cannot write.
 Preserve populated v2 data/receipts; pre-0007 content refusal remains independent.
 Backup configuration/mechanisms remain separate recommendations/gates. Complete affected
@@ -102,7 +109,13 @@ a separate effectiveness assessment. The
 distinguishes that decision from required engineering verification. No
 implementation, private-data use, spending or activation is authorized here.
 
-### Approved #192 bounded contract, no build selection
+### Earlier #192 design checkpoint, superseded by bounded delivery
+
+This checkpoint records design approval before build selection. The December 2
+Prepared amendment and linked merged deliveries above supersede its entry-path
+and implementation-status claims; broader reuse, privacy and activation remain
+separate. Retain the following approval limits as historical, not instructions
+to restart the delivered increments.
 
 The owner approved the [bounded saved-correction contract](personal-corrections-implementation-spec.md#approved-bounded-inspection-first-contract)
 without selecting build work. It covers Original-selected manual review/save
@@ -163,14 +176,15 @@ superseded above; optional formal evaluation still requires its own approved
 purpose and permissions.
 History's contract must still be settled before recording is activated.
 
-**Local inspection implementation, November 18, 2026:** The unpushed
-`feat/196-safe-inspection` branch contains bounded normal-route findings and
-chosen-alternative application, occurrence-sensitive lifecycle, failure-only
-Retry and memory-only Original Undo/Redo. Its reported 227 offline checks do not
-establish native-browser acceptance, usefulness, cost or release readiness.
-Browser acceptance is deferred. This is not a statement that these capabilities
-are merged or activated. Broader saved-correction and prospective-history
-obligations remain outstanding.
+**Inspection implementation provenance:** The six commits on
+`feat/196-safe-inspection` are patch-equivalent to main through
+[PR #199](https://github.com/dmclark/sayloom/pull/199). They delivered bounded
+normal-route findings and chosen-alternative application, occurrence-sensitive
+lifecycle, failure-only Retry and memory-only Original Undo/Redo. The merged
+#210 workflow supersedes their interaction. The earlier reported 227 offline
+checks do not establish current native-browser acceptance, usefulness, cost or
+release readiness. #212 acceptance and broader saved-correction/history
+obligations remain outstanding; merger does not authorize activation.
 
 ### Implementation order
 
@@ -186,13 +200,14 @@ obligations remain outstanding.
    read-back verified; Project fields were deliberately unchanged. This completes
    earlier scoped document/issue reconciliation, not inspection-first
    technical/acceptance reconciliation or approval of implementation or activation.
-3. **Retain the approved bounded contract without selecting build work.**
+3. **Retain the bounded deliveries and complete their separate gates.**
    The specification owns Original review/save, contextual reuse/abstention,
    anchored repair types, management, Cleanup independence and Prepared/CART
    protections. Its [approved provider-free first-increment design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
    now owns manual review/save representation, source-specific APIs, capture
-   events and migration direction. Broader reuse and management/export design
-   remain separate work; no implementation is selected. Personal Corrections
+   events and migration direction. The Prepared amendment supersedes its earlier
+   entry path; #209/#224/#211/#210 are delivered as linked above. Broader reuse,
+   management/export and #212 acceptance remain separate work. Personal Corrections
    backup mechanisms under the selected configurable 30-day protected retention
    and its history activation sequence remain open. History
    still requires passage identity, event ordering, stale/late responses,
@@ -328,11 +343,12 @@ under another gate name.
 ## Deferred Personal Corrections sequence
 
 Saved-correction influence is selected product scope with an owner-approved
-[bounded contract](personal-corrections-implementation-spec.md#approved-bounded-inspection-first-contract),
-not selected build work or activated implementation. Separate authorization is
-required before technical implementation, document/tracker publication or
-operations. The [approved first-increment design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
-settles provider-free manual review/save representation. Broader representation,
+[bounded contract](personal-corrections-implementation-spec.md#approved-bounded-inspection-first-contract).
+The Prepared amendment records delivered #209/#224/#211/#210 increments, not
+completion or activation of the broader capability. Further implementation,
+document/tracker publication and operations require separate authorization.
+The [earlier first-increment design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
+retains provenance for provider-free manual review/save representation. Broader representation,
 backup mechanisms and saved-correction/history activation sequencing remain open as
 described above. The historical umbrella
 and child graph are not resumed. Broader requirements and unrelated continuity
@@ -353,8 +369,9 @@ execution authority. The provider decision is recorded above.
 When Personal Corrections is separately resumed, its internal dependency order
 below remains governed by ADR-0002 and its execution guide. Agreement on an evidence
 contract does not establish that acceptance has passed, authorize execution, or
-complete the Personal Corrections loop. This clarification does not update the
-implementation-state claims below.
+complete the Personal Corrections loop. The retained design discussion below is
+not a current implementation inventory; use the Prepared amendment and execution
+guide's live-owner map for that status.
 
 The [complete Personal Corrections loop design](https://github.com/dmclark/sayloom/issues/163)
 is resolved as an owner-agreed design in [the design session](https://ampcode.com/threads/T-01a12c59-2533-768a-810a-3458f41436b1).
@@ -621,6 +638,10 @@ contract is approved in the specification, without build selection or implementa
 activation. The [provider-free review/save technical design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
 is also approved; broader representation and the identified operational decisions
 remain open.
+
+This paragraph retains the earlier design checkpoint. The Prepared amendment
+above records bounded implementation delivered since then; the requirements
+below retain broader capability scope without claiming its acceptance or activation.
 
 ### Outcome
 

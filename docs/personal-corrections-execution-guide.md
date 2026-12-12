@@ -1,9 +1,9 @@
 # Personal Corrections execution guide
 
-- **Status:** Bounded inspection-first contract and provider-free Original review/save technical design owner-approved; no build work selected
-- **Active phase:** None; no implementation phase active
+- **Status:** Bounded Prepared workflow delivered through #209/#224/#211/#210; #212 acceptance, #188 history/activation and #134/#135 privacy/operational prerequisites remain outstanding
+- **Active phase:** No broader phase activated by this guide; bounded deliveries do not complete phase 3
 - **Initial user:** One implicit private local user
-- **Last confirmed:** Owner approval of the provider-free Original review/save technical design, without selecting build work; ordinary-use and no-assessment boundaries retained
+- **Last reconciled:** 2026-12-08, through merged PR #229; ordinary-use and no-assessment boundaries retained, with no new activation authority
 - **Product authority:** [`PRODUCT.md`](../PRODUCT.md)
 - **Architecture decision:** [ADR-0002](adr/0002-personal-corrections-ownership-and-state-portability.md)
 - **Domain vocabulary:** [`GLOSSARY.md`](../GLOSSARY.md)
@@ -24,8 +24,9 @@ private activity history and accessible review under the
 [product implementation plan](product-implementation-plan.md). The bounded
 [technical contract](personal-corrections-implementation-spec.md#approved-bounded-inspection-first-contract)
 and the [provider-free Original review/save technical design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
-are owner-approved without selecting build work. The latter settles the first
-increment's representation, source-specific APIs, capture events and migration
+record the earlier owner-approved design checkpoint. The Prepared amendment below
+supersedes its entry path and records bounded merged delivery. The earlier design
+settles the first increment's representation, source-specific APIs, capture events and migration
 direction, not broader reuse or management/export design. Personal Corrections
 backup policy and saved-correction/history activation sequencing remain separate
 work. Ordinary use requires no effectiveness assessment.
@@ -52,12 +53,13 @@ the linked current contract for behavior and acceptance criteria.
 
 | Boundary | Live owner paths | Current responsibility |
 | --- | --- | --- |
-| Schema and migrations | [`migrations/env.py`](../migrations/env.py), [`migrations/versions/`](../migrations/versions/), [`src/local_text/models.py`](../src/local_text/models.py), [`src/local_text/database.py`](../src/local_text/database.py) | Alembic revision chain and SQLAlchemy table definitions; `ApplicationDatabase` reports schema readiness and never migrates during normal startup. Personal Corrections are introduced by [`0004_personal_corrections_foundation.py`](../migrations/versions/0004_personal_corrections_foundation.py) and [`0005_personal_correction_approval.py`](../migrations/versions/0005_personal_correction_approval.py). |
+| Schema and migrations | [`migrations/env.py`](../migrations/env.py), [`migrations/versions/`](../migrations/versions/), [`src/local_text/models.py`](../src/local_text/models.py), [`src/local_text/database.py`](../src/local_text/database.py) | Alembic revision chain and SQLAlchemy table definitions; `ApplicationDatabase` reports schema readiness and never migrates during normal startup. Revisions 0004–0005 introduce the foundation/approval tables; [`0006_confirmed_correction_batches.py`](../migrations/versions/0006_confirmed_correction_batches.py) adds confirmed batches, [`0007_personal_corrections_v2.py`](../migrations/versions/0007_personal_corrections_v2.py) adds independent mappings/v2 approvals with pre-0007 content refusal, and [`0008_personal_corrections_v3.py`](../migrations/versions/0008_personal_corrections_v3.py) adds whole Original and bounded v3 history without converting populated v2. |
 | Persistence and domain logic | [`src/local_text/personal_corrections.py`](../src/local_text/personal_corrections.py), [`src/local_text/prompt_store.py`](../src/local_text/prompt_store.py), [`src/local_text/cleanup.py`](../src/local_text/cleanup.py), [`src/local_text/prompts.py`](../src/local_text/prompts.py), [`src/local_text/state.py`](../src/local_text/state.py), [`src/local_text/target_store.py`](../src/local_text/target_store.py), and [`src/local_text/target_adapter.py`](../src/local_text/target_adapter.py) | Transactional stores and typed domain contracts for the local Personal Corrections profile and approval episode, prompt/default state, cleanup and Smart processing, outgoing state, and target lifecycle. |
+| Prepared evidence and approvals | [`src/local_text/correction_evidence.py`](../src/local_text/correction_evidence.py), [`src/local_text/correction_alignment.py`](../src/local_text/correction_alignment.py), [`src/local_text/prepared_corrections.py`](../src/local_text/prepared_corrections.py), and [`src/local_text/personal_corrections.py`](../src/local_text/personal_corrections.py) | Bounded comparison/location validation, v3 atomic approvals with whole Original and named replacements, historical receipts and read-only recent/detail approval recovery. Evidence validates mechanical consistency, not speech or intent; exact committed v2 retries reconcile read-only without new v2 writes. |
 | API and application composition | [`src/local_text/app.py`](../src/local_text/app.py) | FastAPI application, lifespan and provider wiring, privacy-safe API errors, static-file mount, and HTTP routes. Personal Corrections routes select the implicit `local` owner in the application/store boundary; callers do not submit profile rows or an owner. |
-| Browser UI | [`src/local_text/static/index.html`](../src/local_text/static/index.html), [`src/local_text/static/app.js`](../src/local_text/static/app.js), and [`src/local_text/static/app.css`](../src/local_text/static/app.css) | Workspace and Settings markup, client-side draft/review invalidation and API calls, Personal Corrections controls, and responsive presentation. |
+| Browser UI | [`src/local_text/static/index.html`](../src/local_text/static/index.html), [`src/local_text/static/app.js`](../src/local_text/static/app.js), [`src/local_text/static/prepared-editor.js`](../src/local_text/static/prepared-editor.js), and [`src/local_text/static/app.css`](../src/local_text/static/app.css) | Workspace and Settings markup, directly editable Prepared as Outgoing, integrated optional saving and uncertain-save recovery. `prepared-editor.js` owns volatile edit/occurrence evidence and undo/redo; `app.js` owns interaction, invalidation and API calls. Drafts and pending payloads remain memory-only. |
 | Configuration and operations | [`src/local_text/config.py`](../src/local_text/config.py), [`src/local_text/admin.py`](../src/local_text/admin.py), [`scripts/dev.py`](../scripts/dev.py), [`scripts/development_state.py`](../scripts/development_state.py), [`scripts/run-development.py`](../scripts/run-development.py), [`launchd/local.local-text.development.plist.template`](../launchd/local.local-text.development.plist.template), and [`raycast/`](../raycast/) | Profile and environment validation, explicit schema/seed administration, checkout-scoped development-state lifecycle and controlled restart, launchd service template, and generated local Raycast delivery commands. Normal application startup does not migrate or seed. |
-| Focused tests | [`tests/test_personal_corrections.py`](../tests/test_personal_corrections.py), [`tests/test_personal_correction_approval.py`](../tests/test_personal_correction_approval.py), [`tests/test_app.py`](../tests/test_app.py), [`tests/test_preparation_default_migration.py`](../tests/test_preparation_default_migration.py), and [`tests/conftest.py`](../tests/conftest.py) | Synthetic coverage for Personal Corrections schema, store, API, approval transaction, stale-state and browser behavior; broader API and migration regression coverage; and isolated database fixtures. |
+| Focused tests | [`tests/test_personal_corrections.py`](../tests/test_personal_corrections.py), [`tests/test_personal_correction_approval.py`](../tests/test_personal_correction_approval.py), [`tests/test_personal_corrections_v2_approval.py`](../tests/test_personal_corrections_v2_approval.py), [`tests/test_correction_evidence.py`](../tests/test_correction_evidence.py), [`tests/test_prepared_corrections.py`](../tests/test_prepared_corrections.py), [`tests/test_prepared_editor.py`](../tests/test_prepared_editor.py), [`tests/test_app.py`](../tests/test_app.py), [`tests/test_preparation_default_migration.py`](../tests/test_preparation_default_migration.py), and [`tests/conftest.py`](../tests/conftest.py) | Synthetic schema, store, API, approval/cutover, evidence and volatile-editor coverage, plus migration regression coverage and isolated fixtures. These tests do not by themselves establish #212 acceptance or operational readiness. |
 
 ### Historical and provenance boundary
 
@@ -79,10 +81,14 @@ with optional alternatives; it need not first generate repaired Prepared.
 
 ## Current position
 
-Sayloom can generate Smart Prepared text, show its server-derived repair queue,
-and manage a partial local Personal Corrections foundation. It cannot yet
+Sayloom can generate and directly edit Prepared, inspect findings, explicitly save
+selected corrections with whole Original, and inspect committed approvals for
+uncertain-save recovery. These bounded deliveries do not yet
 complete the confirmed Personal Corrections flywheel or state-portability
-contract:
+contract.
+
+The diagram below retains the earlier Smart/confirmation sequence as provenance;
+the Prepared amendment governs the delivered interaction.
 
 ```text
 Smart repairs wording / user corrects a missed repair
@@ -137,8 +143,14 @@ accepted suggestions default checked; only **Save selected corrections** saves.
 Unresolved findings cannot be saved as confirmed Intended wording. Unchecking
 does not undo Prepared; copying and delivery remain explicit.
 
-This is a documentation/tracker reconciliation, not replacement implementation
-or activation. #209 retains backend validation, #210 owns browser reconciliation,
+The bounded replacement implementation is merged through
+[#209 / PR #225](https://github.com/dmclark/sayloom/pull/225),
+[#224 / PR #226](https://github.com/dmclark/sayloom/pull/226),
+[#211 / PR #227](https://github.com/dmclark/sayloom/pull/227), and
+[#210 / PR #229](https://github.com/dmclark/sayloom/pull/229).
+This status reconciliation authorizes no activation and establishes no #212
+acceptance or #188 history/activation completion.
+#209 retains backend validation, #210 owns browser reconciliation,
 #211 retains read-only approval recovery and #212 verifies affected behavior.
 #224 owns the new backend Original/provenance/named-replacement contract and
 API/receipt/migration cutover gates. #210/#211 depend on that shared contract;
@@ -153,7 +165,7 @@ this guide: manually designate ambiguous recognition repairs in optional details
 unknown/style-only changes are not save candidates. Generated repairs are distinct
 and initially unchecked. Whole selected Original replacement is unprompted and
 creates a fresh passage even for identical wording; other edit-discard warnings
-default on and are switchable off, mechanism deferred. No warning setting weakens
+default on and are switchable off in the delivered #210 interaction. No warning setting weakens
 immutable pending saves or stale-result isolation. Outgoing includes deliberately
 empty Prepared. Drafts/pending payloads remain in memory; persistent draft recovery
 is deferred and crash/completed reload can lose unsaved work.
@@ -170,9 +182,10 @@ leave wording in backups until expiry and never removes user exports. Mechanisms
 and deletion-safe restore remain gated, not runtime configuration delivered here.
 
 The selected [Prepared engineering contracts](personal-corrections-implementation-spec.md#prepared-engineering-contracts)
-now define bounded comparison/evidence and lineage (#209/#210/#224), v3 API/
-database/receipts and pending-v2 cutover (#224). Implement and prove those contracts
-only after separate authorization; their selection is not performance acceptance.
+define bounded comparison/evidence and lineage (#209/#210/#224), v3 API/
+database/receipts and pending-v2 cutover (#224). The linked deliveries implement
+these bounded contracts; #212 affected-feature acceptance remains outstanding.
+Merged implementation is not performance acceptance or operational authorization.
 Use per-episode Original, exact historical retry, no new v2 writes after cutover
 and read-only reconciliation of exact committed v2 retries. Preserve populated v2;
 the older pre-0007 content refusal does not permit clearing it. Warning mechanism
@@ -209,16 +222,16 @@ technical design remains separate; no replacement build work is authorized here.
 The December 2 amendment replaces Prepared-confirmation review, not its
 save-authorization or source-validity safeguards.
 
-The minimum integrates server-selected saved evidence in the existing Smart
-request, never Conservative/Cleanup, with no extra request stream or model pass.
+The retained broader minimum integrates server-selected saved evidence in the
+existing Smart request, never Conservative/Cleanup, with no extra request stream or model pass.
 It includes anchored additions/removals, contextual abstention and the complete
-management/privacy lifecycle. The recommended first increment for later
-build selection is the owner-approved provider-free Original-selected
-review/save design; its read-only reconciliation surface is an isolated
+management/privacy lifecycle. The earlier provider-free Original-selected
+review/save design is superseded in entry/interaction by the Prepared amendment;
+delivered read-only reconciliation remains a bounded
 engineering increment, not complete contextual or management/privacy delivery
-or authority for real-data activation. Its v2/manual validity and compatibility
-rules govern that increment over retained generated-result capture references
-below. Those references and historical execution prompts do not activate a phase.
+or authority for real-data activation. The Prepared amendment's v3/cutover rules
+govern delivered approvals over earlier v2/manual design and generated-result
+capture references below. Those references and historical execution prompts do not activate a phase.
 The historical umbrella and child graph remain inactive. Backup mechanisms under
 the selected configurable 30-day protected-retention policy remain gated; the
 applicability of any warned interim history route remains an explicit owner choice.
@@ -384,7 +397,7 @@ resumed, advance a marker only after its exit gate and recorded evidence.
 | 1 | Complete | Development-state root migration | An explicit, verified migration moves registered state data to `${XDG_DATA_HOME:-~/.local/share}/local-text/dev-states/`; normal startup never migrates. |
 | 2a | Complete | Evidence Collection Workspace/runtime retirement | UI, APIs, session behavior, arming, leases, receipts, delivery gates, runtime exposure, and dedicated runtime tests are removed while ordinary preparation, Copy, and delivery remain. |
 | 2b | Complete | Participant-package retirement | Issue #143 removed package creation, validation, administration, configuration, and dedicated package tests while preserving historical docs and Git. |
-| 3 | Bounded contract and first-increment technical design approved; no build selected or active implementation | Personal Corrections | The [provider-free Original review/save design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design) defines the recommended isolated first increment, not completed contextual or management/privacy delivery. Deliver the broader bounded contract only after separate build authorization: explicit Original review/save, all anchored repair types, durable `local` ownership, contextual Smart influence/abstention, Cleanup independence, management, current-state deletion, registered-state purge and private export. Preserve Prepared/CART and late-result protections. Verify the selected managed-backup policy before complete durable-deletion acceptance or complete-contribution activation; decide saved-correction/history activation sequencing explicitly. The broader Smart flywheel is not resumed. |
+| 3 | Partial delivery: #209/#224/#211/#210 merged; #212 acceptance and broader privacy/history/activation outstanding | Personal Corrections | The Prepared amendment records bounded delivered work, not complete contextual or management/privacy delivery. Retain the broader bounded contract: explicit saving, all anchored repair types, durable `local` ownership, contextual Smart influence/abstention, Cleanup independence, management, current-state deletion, registered-state purge and private export. Further build work needs separate authorization. Preserve Prepared/CART and late-result protections. Verify the selected managed-backup policy before complete durable-deletion acceptance or complete-contribution activation; decide saved-correction/history activation sequencing explicitly. The broader Smart flywheel is not resumed. |
 | 4 | Blocked by phase 3 | New-state inheritance | A new state inherits and verifies a transactional snapshot from the explicitly activated eligible source; failures prevent activation, no-source creation reports empty, and existing states remain untouched. |
 
 ### Existing partial implementation evidence
