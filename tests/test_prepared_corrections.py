@@ -22,7 +22,12 @@ from sqlalchemy.exc import OperationalError
 from local_text.app import create_app
 from local_text.correction_alignment import ComparisonLimit, comparison_work
 from local_text.database import ApplicationDatabase
-from local_text.personal_corrections import PersonalCorrectionStore
+from local_text.personal_corrections import (
+    ConfirmedDeletion,
+    DeletionPreconditions,
+    PersonalCorrectionRevisionConflictError,
+    PersonalCorrectionStore,
+)
 from local_text.prepared_corrections import (
     ENVELOPE_LIMIT,
     WIRE_LIMIT,
@@ -153,6 +158,146 @@ def replacement(saved, *, enabled=True):
     }
 
 
+def test_export_v2_is_private_read_only_and_keeps_historical_state(client, initialized_settings):
+    empty = client.get("/api/personal-corrections/export")
+    assert empty.status_code == 200
+    assert empty.headers["content-type"] == (
+        "application/vnd.local-text.personal-corrections+json;version=2"
+    )
+    assert empty.headers["cache-control"] == "no-store"
+    assert empty.headers["content-disposition"].startswith("attachment;")
+    assert empty.json()["profile"] == {
+        "enabled": False,
+        "authorization_generation": 0,
+        "entries": [],
+        "episodes": [],
+        "events": [],
+    }
+    original = " \t🧭\r\n  umber\nCafe\u0301\u00a0 "
+    payload = client_approval(client, original_text=original, mappings=[mapping(start=7)])
+    first = client.post(PATH, json=payload).json()
+    changed = client_approval(
+        client,
+        mappings=[mapping(after="ochre", replacement=replacement(first))],
+    )
+    assert client.post(PATH, json=changed).status_code == 201
+    assert (
+        client.put(
+            "/api/personal-corrections/profile",
+            json={
+                "enabled": False,
+                "expected_authorization_generation": 1,
+            },
+        ).status_code
+        == 200
+    )
+    before = snapshot(initialized_settings.database_path)
+    exported = client.get("/api/personal-corrections/export").json()
+    assert snapshot(initialized_settings.database_path) == before
+    assert exported["schema_version"] == "personal-corrections-export-v2"
+    assert datetime.fromisoformat(exported["exported_at"]).utcoffset() == timedelta(0)
+    profile = exported["profile"]
+    assert profile["enabled"] is False
+    assert profile["authorization_generation"] == 2
+    assert profile["entries"][0]["reusable_intended_text"] == "ochre"
+    assert profile["entries"][0]["revision"] == 2
+    historical = profile["episodes"][0]
+    assert historical["original_text"] == original
+    assert historical["mappings"][0]["reusable_intended_text"] == "amber"
+    assert historical["mappings"][0]["saved_entry_revision"] == 1
+    assert historical["mappings"][0]["occurrences"] == [
+        {
+            **payload["mappings"][0]["occurrences"][0],
+            "generation_request_id": None,
+            "finding_id": None,
+            "alternative_id": None,
+        }
+    ]
+    assert profile["episodes"][1]["mappings"][0]["replacement"] == replacement(first)
+    assert len(profile["events"]) == 2
+    forbidden = {"owner_id", "intended_key", "before_key", "alias_key", "value_json"}
+
+    def check_keys(value):
+        if isinstance(value, dict):
+            assert forbidden.isdisjoint(value)
+            for child in value.values():
+                check_keys(child)
+        elif isinstance(value, list):
+            for child in value:
+                check_keys(child)
+
+    check_keys(exported)
+
+
+def test_export_is_one_read_snapshot_during_a_concurrent_management_write(store):
+    save(store, approval(store.application_instance_id))
+    with sqlite3.connect(store.database.path) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+    written = False
+
+    def concurrent_write(conn, cursor, statement, parameters, context, many):
+        nonlocal written
+        if written or "FROM personal_correction_aliases" not in statement:
+            return
+        written = True
+        with sqlite3.connect(store.database.path) as connection:
+            connection.execute(
+                "UPDATE personal_correction_profiles SET enabled=0, authorization_generation=4"
+            )
+            connection.execute("UPDATE personal_correction_entries SET enabled=0, revision=5")
+
+    event.listen(store.database.engine, "before_cursor_execute", concurrent_write)
+    try:
+        exported = store.export()["profile"]
+    finally:
+        event.remove(store.database.engine, "before_cursor_execute", concurrent_write)
+    assert written
+    assert exported["enabled"] is True
+    assert exported["authorization_generation"] == 0
+    assert exported["entries"][0]["enabled"] is True
+    assert exported["entries"][0]["revision"] == 1
+    after = store.export()["profile"]
+    assert after["enabled"] is False
+    assert after["authorization_generation"] == 4
+    assert after["entries"][0]["revision"] == 5
+
+
+def test_deletion_serializes_with_a_real_replacement_transaction(store):
+    saved, _ = save(store, approval(store.application_instance_id))
+    target = saved["approval"]["mappings"][0]["entry_id"]
+    preconditions = DeletionPreconditions(expected_revision=1, expected_authorization_generation=0)
+    preview = store.deletion_preview(target, preconditions)
+    confirmed = ConfirmedDeletion(
+        **preconditions.model_dump(), graph_fingerprint=preview["graph_fingerprint"],
+    )
+    replacement_payload = approval(
+        store.application_instance_id,
+        mappings=[mapping(after="ochre", replacement=replacement(saved))],
+    )
+    barrier = Barrier(2)
+
+    def run(action):
+        barrier.wait(timeout=10)
+        try:
+            action()
+            return True
+        except (PreparedConflict, PersonalCorrectionRevisionConflictError):
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        deleting = executor.submit(run, lambda: store.delete(target, confirmed))
+        replacing = executor.submit(run, lambda: save(store, replacement_payload))
+        deleted, replaced = deleting.result(timeout=10), replacing.result(timeout=10)
+    assert deleted != replaced
+    exported = store.export()["profile"]
+    assert exported["authorization_generation"] == 1
+    if deleted:
+        assert exported["entries"] == exported["episodes"] == exported["events"] == []
+    else:
+        assert exported["entries"][0]["reusable_intended_text"] == "ochre"
+        assert len(exported["episodes"]) == len(exported["events"]) == 2
+
+
 def test_http_exact_snapshot_receipt_and_historical_retry(client, initialized_settings):
     original = " \t🧭\r\n  umber\nCafe\u0301\u00a0 "
     payload = client_approval(client, original_text=original, mappings=[mapping(start=7)])
@@ -180,6 +325,246 @@ def test_http_exact_snapshot_receipt_and_historical_retry(client, initialized_se
     assert other.get(PATH + "/" + payload["approval_id"]).json() == retry.json()
     assert snapshot(initialized_settings.database_path) == before
     assert retry.headers["cache-control"] == "no-store"
+
+
+def test_http_deletion_retains_empty_disabled_profile_and_rejects_old_save(
+    client, initialized_settings
+):
+    from local_text.managed_backups import SafetyStore
+
+    payload = client_approval(client)
+    saved = client.post(PATH, json=payload).json()
+    target = saved["approval"]["mappings"][0]
+    assert (
+        client.put(
+            "/api/personal-corrections/profile",
+            json={
+                "enabled": False,
+                "expected_authorization_generation": 0,
+            },
+        ).status_code
+        == 200
+    )
+    path = "/api/personal-corrections/entries/" + target["entry_id"]
+    conditions = {"expected_revision": 1, "expected_authorization_generation": 1}
+    before = snapshot(initialized_settings.database_path)
+    preview = client.post(path + "/deletion-preview", json=conditions)
+    assert preview.status_code == 200
+    assert snapshot(initialized_settings.database_path) == before
+    assert preview.json()["affected_episode_count"] == 1
+    conditions["graph_fingerprint"] = preview.json()["graph_fingerprint"]
+    deleted = client.request("DELETE", path, json=conditions)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.headers["cache-control"] == "no-store"
+    assert deleted.json()["authorization_generation"] == 2
+    assert client.get(PATH + "/" + payload["approval_id"]).status_code == 404
+    assert client.post(PATH, json=payload).json()["detail"]["code"] == "authorization_changed"
+    assert client.get("/api/personal-corrections/export").json()["profile"] == {
+        "enabled": False,
+        "authorization_generation": 2,
+        "entries": [],
+        "episodes": [],
+        "events": [],
+    }
+    after = snapshot(initialized_settings.database_path)
+    assert client.request("DELETE", path, json=conditions).status_code == 404
+    assert snapshot(initialized_settings.database_path) == after
+    with SafetyStore.for_database(initialized_settings.database_path).operation() as operation:
+        assert operation.generation_floor == 2
+        records = operation.committed_since(0)
+        assert len(records) == 1
+        assert records[0]["entry_ids"] == [target["entry_id"]]
+        assert records[0]["approval_ids"] == [payload["approval_id"]]
+
+
+@pytest.mark.parametrize("alias_scope", [False, True])
+def test_http_deletion_rechecks_shared_graph_and_preserves_surviving_state(client, alias_scope):
+    payload = client_approval(
+        client,
+        original_text="umber tan grey",
+        mappings=[mapping(), mapping("tan", "teal", start=6), mapping("grey", "green", start=10)],
+    )
+    saved = client.post(PATH, json=payload).json()
+    target, survivor, other = saved["approval"]["mappings"]
+    # Equal wording in another explicitly restricted correction is not a deletion target.
+    independent = client_approval(client, mappings=[mapping(applicability_context="separate")])
+    independent_saved = client.post(PATH, json=independent).json()
+    path = "/api/personal-corrections/entries/" + target["entry_id"]
+    if alias_scope:
+        path += "/aliases/" + target["alias_id"]
+    conditions = {"expected_revision": 1, "expected_authorization_generation": 0}
+    preview = client.post(path + "/deletion-preview", json=conditions)
+    assert preview.status_code == 200
+    assert preview.json()["affected_mapping_count"] == 3
+    assert preview.json()["surviving_entry_count"] == (3 if alias_scope else 2)
+    stale = {**conditions, "graph_fingerprint": preview.json()["graph_fingerprint"]}
+    # Ordinary saves add shared evidence without changing entry revision/profile generation.
+    newer = client_approval(client)
+    assert client.post(PATH, json=newer).status_code == 201
+    assert client.request("DELETE", path, json=stale).status_code == 409
+    fresh = client.post(path + "/deletion-preview", json=conditions).json()
+    assert fresh["affected_episode_count"] == 2
+    assert fresh["graph_fingerprint"] != stale["graph_fingerprint"]
+    assert (
+        client.request(
+            "DELETE",
+            path,
+            json={
+                **conditions,
+                "graph_fingerprint": fresh["graph_fingerprint"],
+            },
+        ).status_code
+        == 200
+    )
+    profile = client.get("/api/personal-corrections/export").json()["profile"]
+    expected = {
+        survivor["entry_id"],
+        other["entry_id"],
+        independent_saved["approval"]["mappings"][0]["entry_id"],
+    }
+    if alias_scope:
+        expected.add(target["entry_id"])
+        retained = next(entry for entry in profile["entries"] if entry["id"] == target["entry_id"])
+        assert retained["revision"] == 2
+        assert retained["aliases"] == []
+    assert {entry["id"] for entry in profile["entries"]} == expected
+    assert [episode["approval_id"] for episode in profile["episodes"]] == [
+        independent["approval_id"]
+    ]
+    assert len(profile["events"]) == 1
+    assert client.get(PATH + "/" + payload["approval_id"]).status_code == 404
+    assert client.get(PATH + "/" + newer["approval_id"]).status_code == 404
+    # Intact historical retries still reconcile read-only before generation checks.
+    assert client.post(PATH, json=independent).status_code == 200
+    assert client.post(PATH, json=payload).json()["detail"]["code"] == "authorization_changed"
+
+
+@pytest.mark.parametrize("failure", ["prepare", "marker", "finalize"])
+def test_deletion_failures_reconcile_real_journal_and_atomic_marker(
+    client,
+    initialized_settings,
+    monkeypatch,
+    failure,
+):
+    from local_text.correction_deletion import marker_generation
+    from local_text.managed_backups import SafetyError, SafetyOperation, SafetyStore
+
+    payload = client_approval(client)
+    target = client.post(PATH, json=payload).json()["approval"]["mappings"][0]
+    path = "/api/personal-corrections/entries/" + target["entry_id"]
+    conditions = {"expected_revision": 1, "expected_authorization_generation": 0}
+    preview = client.post(path + "/deletion-preview", json=conditions).json()
+    conditions["graph_fingerprint"] = preview["graph_fingerprint"]
+    safety = SafetyStore.for_database(initialized_settings.database_path)
+    with safety.operation(create=True):
+        pass
+    before = snapshot(initialized_settings.database_path)
+    with monkeypatch.context() as faults:
+        if failure == "prepare":
+            original = SafetyOperation.prepare
+
+            def fail_after_prepare(self, **kwargs):
+                original(self, **kwargs)
+                raise SafetyError("injected after durable prepare")
+
+            faults.setattr(SafetyOperation, "prepare", fail_after_prepare)
+        elif failure == "finalize":
+
+            def fail_finalize(self, *args):
+                raise SafetyError("injected before finalization")
+
+            faults.setattr(SafetyOperation, "finalize", fail_finalize)
+        else:
+            with sqlite3.connect(initialized_settings.database_path) as connection:
+                connection.execute(
+                    "CREATE TRIGGER synthetic_marker_failure BEFORE INSERT ON "
+                    "personal_correction_deletion_markers BEGIN SELECT RAISE(ABORT, 'fault'); END"
+                )
+        result = client.request("DELETE", path, json=conditions)
+    assert result.status_code == 503
+    assert result.headers["cache-control"] == "no-store"
+    assert "unknown" in result.json()["detail"]["message"]
+    if failure == "marker":
+        with sqlite3.connect(initialized_settings.database_path) as connection:
+            connection.execute("DROP TRIGGER synthetic_marker_failure")
+    if failure != "finalize":
+        assert snapshot(initialized_settings.database_path) == before
+        assert client.get(PATH + "/" + payload["approval_id"]).status_code == 200
+    else:
+        assert client.get(PATH + "/" + payload["approval_id"]).status_code == 404
+        assert client.get("/api/personal-corrections").json()["authorization_generation"] == 1
+    with safety.operation() as operation:
+        with pytest.raises(SafetyError, match="pending"):
+            operation.committed_since(0)
+        with sqlite3.connect(initialized_settings.database_path) as connection:
+            operation.reconcile(lambda record: marker_generation(connection, record))
+        records = operation.committed_since(0)
+        assert len(records) == (1 if failure == "finalize" else 0)
+    # A repeat after commit is missing, not a second generation advance.
+    assert client.request("DELETE", path, json=conditions).status_code == (
+        404 if failure == "finalize" else 200
+    )
+    assert client.get("/api/personal-corrections").json()["authorization_generation"] == 1
+
+
+def test_deletion_rejects_stale_invalid_and_unowned_targets_without_writes(
+    client, initialized_settings
+):
+    payload = client_approval(client)
+    target = client.post(PATH, json=payload).json()["approval"]["mappings"][0]
+    path = "/api/personal-corrections/entries/" + target["entry_id"]
+    conditions = {"expected_revision": 1, "expected_authorization_generation": 0}
+    preview = client.post(path + "/deletion-preview", json=conditions).json()
+    confirmed = {**conditions, "graph_fingerprint": preview["graph_fingerprint"]}
+    before = snapshot(initialized_settings.database_path)
+    for changes in (
+        {"expected_revision": 2},
+        {"expected_authorization_generation": 1},
+        {"graph_fingerprint": "0" * 64},
+    ):
+        assert client.request("DELETE", path, json={**confirmed, **changes}).status_code == 409
+    assert (
+        client.request("DELETE", path + "/aliases/" + str(uuid4()), json=confirmed).status_code
+        == 404
+    )
+    assert client.request("DELETE", path.upper(), json=confirmed).status_code == 404
+    for content, expected in (
+        (json.dumps({**confirmed, "private wording": "synthetic secret"}), 422),
+        ('{"expected_revision":1,"expected_revision":2}', 422),
+        (json.dumps({**confirmed, "expected_revision": True}), 422),
+        (" " * 1025, 413),
+    ):
+        rejected = client.request(
+            "DELETE",
+            path,
+            content=content,
+            headers={
+                "Content-Type": "application/json",
+            },
+        )
+        assert rejected.status_code == expected
+        assert rejected.headers["cache-control"] == "no-store"
+        assert "synthetic secret" not in rejected.text
+    assert snapshot(initialized_settings.database_path) == before
+    # Cancellation is just discarding the read-only preview. Counter exhaustion
+    # likewise refuses before writing an intent or modifying the live graph.
+    with sqlite3.connect(initialized_settings.database_path) as connection:
+        connection.execute(
+            "UPDATE personal_correction_profiles SET authorization_generation=?",
+            (2**53 - 1,),
+        )
+    exhausted = snapshot(initialized_settings.database_path)
+    assert (
+        client.post(
+            path + "/deletion-preview",
+            json={
+                **conditions,
+                "expected_authorization_generation": 2**53 - 1,
+            },
+        ).status_code
+        == 409
+    )
+    assert snapshot(initialized_settings.database_path) == exhausted
 
 
 @pytest.mark.parametrize("field", ["original", "binding", "restriction", "provenance", "order"])
@@ -1005,6 +1390,9 @@ def test_v3_database_immutability_constraints_and_loss_preventing_downgrade(stor
                     f"VALUES ({', '.join('?' for _ in row)})",
                     tuple(row.values()),
                 )
+    # The empty additive marker schema can downgrade independently; this test
+    # exercises the populated v3 boundary, not the newer marker boundary.
+    command.downgrade(_alembic_config(store.database.url), "0008_personal_corrections_v3")
     before = store.database.path.read_bytes()
     with pytest.raises(RuntimeError, match="cannot be represented losslessly"):
         command.downgrade(_alembic_config(store.database.url), "0007_personal_corrections_v2")

@@ -1,5 +1,6 @@
 """Owner-scoped persistence for the local Personal corrections profile."""
 
+import json
 import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -17,7 +18,14 @@ from local_text.correction_alignment import (
     comparison_work,
     correction_alignment,
 )
+from local_text.correction_deletion import (
+    MAX_GENERATION,
+    apply_deletion_graph,
+    discover_deletion_graph,
+    marker_generation,
+)
 from local_text.database import ApplicationDatabase
+from local_text.managed_backups import SafetyError, SafetyStore
 from local_text.models import (
     PersonalCorrectionAlias,
     PersonalCorrectionEntry,
@@ -45,6 +53,17 @@ class PersonalCorrectionRevisionConflictError(PersonalCorrectionError):
 
 class PersonalCorrectionConflictError(PersonalCorrectionError):
     pass
+
+
+class DeletionPreconditions(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    expected_revision: int = Field(ge=1, le=MAX_GENERATION)
+    expected_authorization_generation: int = Field(ge=0, le=MAX_GENERATION)
+
+
+class ConfirmedDeletion(DeletionPreconditions):
+    graph_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ApprovalSpan(BaseModel):
@@ -509,6 +528,289 @@ class PersonalCorrectionStore:
     def __init__(self, database: ApplicationDatabase) -> None:
         self.database = database
         self.application_instance_id = str(uuid4())
+
+    def _deletion_graph(self, connection, entry_id, alias_id, preconditions):
+        for identifier in (entry_id, alias_id):
+            if identifier is not None:
+                try:
+                    if str(UUID(identifier)) != identifier:
+                        raise ValueError
+                except (ValueError, TypeError, AttributeError):
+                    raise PersonalCorrectionError("invalid deletion target") from None
+        target = connection.execute(
+            "SELECT revision FROM personal_correction_entries WHERE owner_id=? AND id=?",
+            (LOCAL_OWNER_ID, entry_id),
+        ).fetchone()
+        if target is None:
+            raise PersonalCorrectionNotFoundError("deletion target not available")
+        if (
+            alias_id is not None
+            and connection.execute(
+                "SELECT 1 FROM personal_correction_aliases "
+                "WHERE owner_id=? AND entry_id=? AND id=?",
+                (LOCAL_OWNER_ID, entry_id, alias_id),
+            ).fetchone()
+            is None
+        ):
+            raise PersonalCorrectionNotFoundError("deletion target not available")
+        profile = connection.execute(
+            "SELECT authorization_generation FROM personal_correction_profiles WHERE owner_id=?",
+            (LOCAL_OWNER_ID,),
+        ).fetchone()
+        if profile is None:
+            raise SafetyError("missing correction profile")
+        if (target[0], profile[0]) != (
+            preconditions.expected_revision,
+            preconditions.expected_authorization_generation,
+        ):
+            raise PersonalCorrectionRevisionConflictError("deletion preconditions changed")
+        if profile[0] >= MAX_GENERATION or (alias_id is not None and target[0] >= MAX_GENERATION):
+            raise PersonalCorrectionRevisionConflictError("deletion counter exhausted")
+        graph = discover_deletion_graph(
+            connection,
+            entry_ids=(entry_id,) if alias_id is None else (),
+            alias_ids=(alias_id,) if alias_id is not None else (),
+        )
+        return graph
+
+    def deletion_preview(self, entry_id, preconditions, *, alias_id=None):
+        preconditions = DeletionPreconditions.model_validate(preconditions.model_dump())
+        with self.database.engine.connect() as connection:
+            connection.exec_driver_sql("BEGIN")
+            graph = self._deletion_graph(
+                connection.connection.driver_connection, entry_id, alias_id, preconditions
+            )
+            return {
+                "target": {"entry_id": entry_id, "alias_id": alias_id},
+                **preconditions.model_dump(),
+                "graph_fingerprint": graph.fingerprint,
+                "affected_episode_count": len(graph.episode_ids),
+                "affected_mapping_count": len(graph.mapping_ids),
+                "affected_event_count": len(graph.event_ids),
+                "surviving_entry_count": len(graph.surviving_entry_ids),
+                "scope": "current_state_live_database",
+                "disclosure": "Deletes entire shared approvals, including their Original and "
+                "other mappings' history. Other current corrections remain. Older protected "
+                "managed backups may retain wording until expiry. User-created exports and "
+                "other states are not deleted.",
+            }
+
+    def delete(self, entry_id, preconditions, *, alias_id=None):
+        preconditions = ConfirmedDeletion.model_validate(preconditions.model_dump())
+        safety = SafetyStore.for_database(self.database.path)
+        # This lock order also serializes deletion with managed snapshot/restore.
+        with safety.operation(create=True) as operation:
+            with self.database.engine.begin() as connection:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+                raw = connection.connection.driver_connection
+                operation.reconcile(lambda record: marker_generation(raw, record))
+                graph = self._deletion_graph(raw, entry_id, alias_id, preconditions)
+                if graph.fingerprint != preconditions.graph_fingerprint:
+                    raise PersonalCorrectionRevisionConflictError("deletion graph changed")
+                generation = preconditions.expected_authorization_generation
+                if generation < operation.generation_floor:
+                    raise SafetyError("correction generation below external floor")
+                generation += 1
+                intent = operation.prepare(
+                    entry_ids=graph.entry_ids,
+                    alias_ids=graph.alias_ids,
+                    episode_ids=graph.episode_ids,
+                    approval_ids=graph.approval_ids,
+                    generation_floor=generation,
+                )
+                apply_deletion_graph(raw, graph)
+                raw.execute(
+                    "UPDATE personal_correction_profiles SET authorization_generation=?, "
+                    "updated_at=? WHERE owner_id=?",
+                    (generation, utc_now().isoformat(), LOCAL_OWNER_ID),
+                )
+                raw.execute(
+                    "INSERT INTO personal_correction_deletion_markers "
+                    "(operation_id, lineage_id, sequence, required_generation) VALUES (?, ?, ?, ?)",
+                    (intent["operation_id"], intent["lineage_id"], intent["sequence"], generation),
+                )
+            # Failure here is uncertain to the client: never restore deleted content.
+            operation.finalize(intent["operation_id"], generation)
+            return {"authorization_generation": generation}
+
+    def export(self) -> dict[str, object]:
+        """Materialize an allowlisted snapshot; hold no transaction during delivery."""
+        from local_text.prepared_corrections import NamedReplacement, SavedOccurrence
+
+        def fields(row, names):
+            return {
+                name: _utc(value).isoformat() if isinstance(value, datetime) else value
+                for name in names
+                for value in (getattr(row, name),)
+            }
+
+        with self.database.session_factory() as session:
+            # SQLAlchemy's logical transaction alone does not BEGIN a SQLite read.
+            session.execute(text("BEGIN"))
+            profile = session.get(PersonalCorrectionProfile, LOCAL_OWNER_ID)
+
+            def rows(model, *ordering):
+                return session.scalars(
+                    select(model).where(model.owner_id == LOCAL_OWNER_ID).order_by(*ordering)
+                ).all()
+
+            aliases = rows(
+                PersonalCorrectionAlias,
+                PersonalCorrectionAlias.created_at,
+                PersonalCorrectionAlias.id,
+            )
+            entries = []
+            for entry in rows(
+                PersonalCorrectionEntry,
+                PersonalCorrectionEntry.created_at,
+                PersonalCorrectionEntry.id,
+            ):
+                entries.append(
+                    {
+                        **fields(
+                            entry,
+                            (
+                                "id",
+                                "intended_term",
+                                "operation",
+                                "reusable_before_text",
+                                "applicability_context",
+                                "enabled",
+                                "revision",
+                                "created_at",
+                                "updated_at",
+                            ),
+                        ),
+                        "reusable_intended_text": entry.intended_term,
+                        "aliases": [
+                            fields(
+                                alias,
+                                (
+                                    "id",
+                                    "observed_alias",
+                                    "created_at",
+                                    "updated_at",
+                                ),
+                            )
+                            for alias in aliases
+                            if alias.entry_id == entry.id
+                        ],
+                    }
+                )
+            mappings = rows(
+                PersonalCorrectionEpisodeMapping,
+                PersonalCorrectionEpisodeMapping.ordinal,
+                PersonalCorrectionEpisodeMapping.id,
+            )
+            episodes = []
+            for episode in rows(
+                PersonalCorrectionEpisode,
+                PersonalCorrectionEpisode.created_at,
+                PersonalCorrectionEpisode.id,
+            ):
+                exported_mappings = []
+                for mapping in mappings:
+                    if mapping.episode_id != episode.id:
+                        continue
+                    exported_mappings.append(
+                        {
+                            **fields(
+                                mapping,
+                                (
+                                    "id",
+                                    "ordinal",
+                                    "operation",
+                                    "entry_id",
+                                    "alias_id",
+                                    "before_change_start",
+                                    "before_change_end",
+                                    "after_change_start",
+                                    "after_change_end",
+                                    "source_start",
+                                    "source_end",
+                                    "applicability_context",
+                                    "saved_entry_revision",
+                                ),
+                            ),
+                            "reusable_before_text": mapping.observed_text,
+                            "reusable_intended_text": mapping.intended_text,
+                            "occurrences": [
+                                SavedOccurrence.model_validate(item).model_dump()
+                                for item in json.loads(mapping.occurrences_json)
+                            ]
+                            if mapping.occurrences_json is not None
+                            else None,
+                            "replacement": NamedReplacement.model_validate_json(
+                                mapping.replacement_json
+                            ).model_dump()
+                            if mapping.replacement_json is not None
+                            else None,
+                        }
+                    )
+                episodes.append(
+                    {
+                        **fields(
+                            episode,
+                            (
+                                "id",
+                                "approval_id",
+                                "observed_sentence",
+                                "intended_sentence",
+                                "source_mode",
+                                "prompt_version_id",
+                                "correction_contract_version",
+                                "review_id",
+                                "source_kind",
+                                "application_instance_id",
+                                "authorization_generation",
+                                "passage_id",
+                                "draft_revision",
+                                "selection_start",
+                                "selection_end",
+                                "prepared_id",
+                                "prepared_generation",
+                                "confirmation_id",
+                                "applicability_context",
+                                "original_text",
+                                "original_revision",
+                                "prepared_revision",
+                                "base_kind",
+                                "created_at",
+                            ),
+                        ),
+                        "mappings": exported_mappings,
+                    }
+                )
+            events = [
+                fields(
+                    event,
+                    (
+                        "id",
+                        "entry_id",
+                        "alias_id",
+                        "episode_id",
+                        "use_id",
+                        "event_type",
+                        "occurred_at",
+                    ),
+                )
+                for event in rows(
+                    PersonalCorrectionEvent,
+                    PersonalCorrectionEvent.occurred_at,
+                    PersonalCorrectionEvent.id,
+                )
+            ]
+            return {
+                "schema_version": "personal-corrections-export-v2",
+                "exported_at": utc_now().isoformat(),
+                "profile": {
+                    "enabled": profile.enabled if profile else False,
+                    "authorization_generation": profile.authorization_generation if profile else 0,
+                    "entries": entries,
+                    "episodes": episodes,
+                    "events": events,
+                },
+            }
 
     def read(self) -> PersonalCorrectionProfileRecord:
         with self.database.session_factory() as session:

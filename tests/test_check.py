@@ -123,7 +123,8 @@ def test_full_check_restores_sigint_for_pytest(tmp_path: Path) -> None:
 
 def test_lifecycle_cache_preparation_failure_stops_once_before_installs(tmp_path: Path) -> None:
     (tmp_path / "conftest.py").write_text(
-        "import runpy\n"
+        "import runpy, sys\n"
+        f"sys.path.insert(0, {str(REPOSITORY / 'tests')!r})\n"
         f"fixtures = runpy.run_path({str(REPOSITORY / 'tests/test_stable.py')!r})\n"
         "dependency_cache_home = fixtures['dependency_cache_home']\n"
         "shared_dependency_cache = fixtures['shared_dependency_cache']\n"

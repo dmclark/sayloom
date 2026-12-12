@@ -10,7 +10,6 @@ import plistlib
 import re
 import shutil
 import signal
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -21,6 +20,8 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from urllib import parse, request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from development_state import (
     DEFAULT_STATE_ROOT,
@@ -49,6 +50,14 @@ from development_state import (
 )
 from raycast_aliases import DEFAULT_DIRECTORY as RAYCAST_DIRECTORY
 from raycast_aliases import AliasPlan, apply_plan, plan_install
+
+from local_text.managed_backups import (
+    SafetyError,
+    SafetyStore,
+    require_maintenance,
+    retention_days,
+    utc_now,
+)
 
 
 class HelpFormatter(argparse.RawDescriptionHelpFormatter):
@@ -146,7 +155,7 @@ def print_configuration_status(state: State) -> None:
 
 
 def preflight(state: State) -> None:
-    state_configuration(state)
+    retention_days(state_configuration(state), utc_now())
     print(f"Configuration ready for isolated-state restart: {state.name}")
 
 
@@ -759,39 +768,73 @@ print(f'Schema ready for controlled initialization/upgrade: {status.state}; '
 
 def restart(state: State, *, run_checks: bool = True) -> None:
     preflight(state)
+    require_maintenance(Path(state.state_directory) / "local-text.sqlite3")
     if run_checks:
         verify_repository()
         verify_schema(state)
-    if stop_service(state):
-        time.sleep(1)
-    if not port_is_available(state.port):
-        state_root = Path(state.state_directory).parent
-        owners = [
-            candidate.name
-            for candidate in states_on_port(state_root, state.port)
-            if candidate.name != state.name
-        ]
-        if owners:
-            fail(
-                f"development port {state.port} is in use by a registered state; "
-                "run scripts/dev.py activate to move this checkout to the Raycast port"
-            )
-        fail(
-            f"development port {state.port} is occupied by an unregistered process; "
-            "refusing to stop it"
-        )
-
     database_path = Path(state.state_directory) / "local-text.sqlite3"
-    if database_path.exists():
-        backups = Path(state.state_directory) / "backups"
-        backups.mkdir(mode=0o700, exist_ok=True)
-        timestamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        backup_path = backups / f"local-text-{timestamp}-{os.getpid()}.sqlite3"
-        with sqlite3.connect(database_path) as source, sqlite3.connect(backup_path) as destination:
-            source.backup(destination)
-        os.chmod(backup_path, 0o600)
-        print(f"Backed up selected state to {backup_path}")
-    initialize(state)
+    days = retention_days(state_configuration(state), utc_now())
+    with SafetyStore.for_database(database_path).operation(create=True) as safety:
+        safety.reconcile_database(database_path)
+        if stop_service(state):
+            time.sleep(1)
+        if not port_is_available(state.port):
+            state_root = Path(state.state_directory).parent
+            owners = [
+                candidate.name
+                for candidate in states_on_port(state_root, state.port)
+                if candidate.name != state.name
+            ]
+            if owners:
+                fail(
+                    f"development port {state.port} is in use by a registered state; "
+                    "run scripts/dev.py activate to move this checkout to the Raycast port"
+                )
+            fail(
+                f"development port {state.port} is occupied by an unregistered process; "
+                "refusing to stop it"
+            )
+        if database_path.exists():
+            backup_path = safety.capture_database(database_path, days=days)
+            print(f"Backed up selected state to {backup_path}")
+        initialize(state)
+    install_service(state)
+    verify_service(state)
+
+
+def restore(state: State, backup: Path, *, confirmed: bool) -> None:
+    preflight(state)  # Invalid retention must precede stopping or recovery material.
+    if not confirmed:
+        fail("database restore requires explicit --yes confirmation; newer changes can be lost")
+    verify_repository()
+    database = Path(state.state_directory) / "local-text.sqlite3"
+    revision_match = re.search(
+        r'^SCHEMA_REVISION = "([a-z0-9_]+)"$',
+        (repository_root() / "src/local_text/database.py").read_text(), re.MULTILINE,
+    )
+    if revision_match is None:
+        fail("runtime does not declare a supported restore schema")
+    with SafetyStore.for_database(database).operation() as safety:
+        interrupted = (safety.store.root / "restore-intent.json").exists()
+        if not interrupted:
+            safety.reconcile_database(database)
+            safety.snapshot(backup)
+        stop_service(state)
+        if not port_is_available(state.port):
+            fail("selected service did not stop; refusing restore")
+        safety.reconcile_stopped_restore(database)
+        safety.reconcile_database(database)
+        days = retention_days(state_configuration(state), utc_now())
+        try:
+            safety.capture_database(database, days=days)
+        except SafetyError:
+            safety.capture_files([
+                Path(str(database) + suffix) for suffix in ("", "-wal", "-shm", "-journal")
+                if Path(str(database) + suffix).exists()
+            ], days=days)
+        safety.restore_database(backup, database, expected_revision=revision_match[1])
+    # Restore never migrates/seeds and never starts an ordinary-use-unready state.
+    require_maintenance(database)
     install_service(state)
     verify_service(state)
 
@@ -807,6 +850,7 @@ def activate(root: Path, state: State, *, raycast_directory: Path = RAYCAST_DIRE
     except ValueError as error:
         fail(str(error))
     preflight(state)
+    require_maintenance(Path(state.state_directory) / "local-text.sqlite3")
     verify_repository()
     verify_schema(state)
     previous_owners = [
@@ -1200,6 +1244,9 @@ def command(arguments: argparse.Namespace) -> int:
         print_state(state)
         restart(state)
         return 0
+    if operation == "restore":
+        restore(state, arguments.backup.expanduser().absolute(), confirmed=arguments.yes)
+        return 0
     if operation == "activate":
         activate(root, state)
         return 0
@@ -1287,6 +1334,13 @@ list --prune permanently deletes eligible worktrees and associated state databas
     )
     restart_parser.add_argument("--state", help=argparse.SUPPRESS)
 
+    restore_parser = subparsers.add_parser(
+        "restore", help="restore a catalogued unexpired snapshot"
+    )
+    restore_parser.add_argument("--state", help=argparse.SUPPRESS)
+    restore_parser.add_argument("--backup", type=Path, required=True)
+    restore_parser.add_argument("--yes", action="store_true")
+
     activate_parser = subparsers.add_parser(
         "activate", help=f"move this checkout to Raycast port {DEVELOPMENT_PORT}"
     )
@@ -1371,6 +1425,8 @@ def main() -> None:
     except subprocess.CalledProcessError as error:
         print(f"error: command failed with status {error.returncode}: {error.cmd}", file=sys.stderr)
         raise SystemExit(error.returncode) from error
+    except (SafetyError, OSError) as error:
+        fail(str(error) if isinstance(error, SafetyError) else "managed safety storage unavailable")
 
 
 if __name__ == "__main__":

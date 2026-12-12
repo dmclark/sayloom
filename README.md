@@ -656,6 +656,9 @@ Cancellation leaves the original database/runtime/configuration unchanged.
 An earlier interrupted transaction and its backup locations are also retained.
 Populated correction data remains in the original database: clean installation
 does not claim to migrate or silently clear it.
+The fresh database must be explicitly registered for healthy managed-backup
+maintenance before the original service or installation is replaced. A readiness
+refusal retains the preparation; retry uses that same fresh database after setup.
 
 Recovery requires confirmation. Previous-runtime recovery after database mutation
 requires explicit backup restoration; this can discard newer writes. The current
@@ -665,9 +668,13 @@ are preserved instead, so damaged schema metadata does not prevent recovery.
 Interrupted first-time initialization can be resumed explicitly with
 `recover --use candidate`; this completes migration/seeding without replacing the
 new database. It is not a normal startup action.
-Backups and environments are private and retained without automatic pruning;
-retention and deletion policy must be agreed before real rollout. UI deletion
-does not imply removal from backups. Code rollback alone cannot undo a migration.
+Managed database/configuration copies expire after 30 days by default, with a
+validated private-configuration override and explicit per-user maintenance setup.
+Source archives/environments and original retained databases are separate holdings;
+expiry does not remove an entire mixed recovery directory. Expired or unknown
+backups are not eligible for restore. See [managed backup safety](docs/managed-backups.md)
+for registration, deadlines, deletion-safe restore and reviewed legacy reconciliation.
+Code rollback alone cannot undo a migration.
 
 Stable's installed opener and target commands use its persisted port (7532 by
 default), require healthy release-profile responses, and never update, migrate,

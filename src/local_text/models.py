@@ -302,3 +302,20 @@ class PersonalCorrectionEvent(Base):
     use_id: Mapped[str] = mapped_column(String(36), nullable=False)
     event_type: Mapped[str] = mapped_column(String(30), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class PersonalCorrectionDeletionMarker(Base):
+    __tablename__ = "personal_correction_deletion_markers"
+    __table_args__ = (
+        CheckConstraint("length(operation_id) = 36", name="ck_pc_marker_operation"),
+        CheckConstraint("length(lineage_id) = 36", name="ck_pc_marker_lineage"),
+        CheckConstraint("sequence BETWEEN 1 AND 9007199254740991", name="ck_pc_marker_sequence"),
+        CheckConstraint(
+            "required_generation BETWEEN 1 AND 9007199254740991", name="ck_pc_marker_generation"
+        ),
+    )
+
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    lineage_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    required_generation: Mapped[int] = mapped_column(Integer, nullable=False)

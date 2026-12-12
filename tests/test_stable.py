@@ -19,14 +19,22 @@ from urllib import request
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from managed_backup_fixtures import prepare_maintenance
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "scripts/stable.py"
 CANONICAL = "https://github.com/dmclark/sayloom.git"
 
 
-def controller_command(script: Path = SCRIPT) -> list[str]:
+def controller_command(script: Path = SCRIPT, *, maintenance: bool = True) -> list[str]:
     # Test-side HTTP transport only: production has no endpoint override or CI bypass.
+    setup = (
+        f"sys.path.insert(0, {str(REPOSITORY / 'tests')!r}); "
+        "from managed_backup_fixtures import controller_fixture_gate; "
+        "controller['main'].__globals__['require_maintenance'] = "
+        "controller_fixture_gate(controller['require_maintenance']); "
+        if maintenance else ""
+    )
     return [sys.executable, "-c", """
 import os, runpy, sys
 from urllib import request
@@ -43,8 +51,8 @@ def fixture_open(req, *args, **kwargs):
     return original(req, *args, **kwargs)
 request.urlopen = fixture_open
 sys.argv = sys.argv[1:]
-runpy.run_path(sys.argv[0], run_name='__main__')
-""", str(script)]
+controller = runpy.run_path(sys.argv[0])
+""" + setup + "controller['main']()", str(script)]
 
 
 @pytest.fixture(autouse=True)
@@ -263,12 +271,13 @@ def stable(
     *arguments: str,
     input: str = "",
     environment: dict | None = None,
+    maintenance: bool = True,
 ):
     if "install" in arguments and "--port" not in arguments:
         arguments = (*arguments, "--port", (tmp_path / "port").read_text())
     return subprocess.run(
         [
-            *controller_command(),
+            *controller_command(maintenance=maintenance),
             "--root",
             str(tmp_path / "stable"),
             "--checkout",
@@ -441,6 +450,25 @@ def test_install_rejects_older_source_before_preparing_files(tmp_path, monkeypat
     assert not (tmp_path / "home/.config/local-text/stable/environment.json").exists()
     assert not (tmp_path / "home/.local/share/local-text/stable/local-text.sqlite3").exists()
     assert not (tmp_path / "home/.config/raycast/scripts").exists()
+
+
+def test_relocated_controller_uses_pinned_siblings_even_in_directory_named_scripts(tmp_path):
+    directory = tmp_path / "scripts"
+    directory.mkdir(mode=0o700)
+    controller = directory / "stable.py"
+    shutil.copyfile(SCRIPT, controller)
+    for name in ("managed_backups.py", "correction_deletion.py"):
+        shutil.copyfile(REPOSITORY / "src/local_text" / name, directory / name)
+    environment = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": ""}
+    command = [sys.executable, "-I", str(controller), "--help"]
+    available = subprocess.run(command, env=environment, capture_output=True, text=True)
+    assert available.returncode == 0, available.stderr
+    assert "recover" in available.stdout
+    (directory / "correction_deletion.py").unlink()
+    refused = subprocess.run(command, env=environment, capture_output=True, text=True)
+    assert refused.returncode != 0
+    assert "pinned" in refused.stderr
+    assert "Traceback" not in refused.stderr
 
 
 def test_install_checkout_option_accepts_either_position_and_requires_a_directory(tmp_path):
@@ -635,7 +663,7 @@ def test_install_requires_explicit_initialization_and_never_starts_service(tmp_p
     assert not (checkout / ".venv").exists()
     with sqlite3.connect(tmp_path / "data.sqlite3") as connection:
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0008_personal_corrections_v3",
+            "0009_correction_deletion_markers",
         )
         assert connection.execute("SELECT count(*) FROM active_prompt").fetchone() == (1,)
 
@@ -958,7 +986,7 @@ def test_stable_runs_independently_with_selected_paths_and_endpoint(
         subprocess.run(
             ["git", "clone", str(upstream), str(dev_checkout)], check=True, capture_output=True
         )
-        environment = {**os.environ, "HOME": str(home)}
+        environment = {**os.environ, "HOME": str(home), **service_environment}
         # As with Stable installation, the caller controls offline dependency bootstrap.
         prepared_development = subprocess.run(
             ["uv", "sync", "--locked", "--python", sys.executable],
@@ -985,6 +1013,7 @@ def test_stable_runs_independently_with_selected_paths_and_endpoint(
         state = json.loads((dev_root / "coexisting/state.json").read_text())
         development_database = dev_root / "coexisting/local-text.sqlite3"
         development_before = development_database.read_bytes()
+        prepare_maintenance(development_database, home, environment)
         development = subprocess.Popen(
             [
                 str(dev_checkout / "scripts/run-development.sh"),
@@ -1150,6 +1179,9 @@ def test_development_activation_and_restart_preserve_coexisting_stable(
         capture_output=True,
     )
     assert created.returncode == 0, created.stderr
+    prepare_maintenance(
+        state_root / "coexisting/local-text.sqlite3", tmp_path / "home", environment
+    )
     restarted = subprocess.run(
         [*command, "restart"],
         cwd=dev_checkout,
@@ -1293,14 +1325,43 @@ def test_development_activation_and_restart_preserve_coexisting_stable(
             assert json.load(response)["profile"] == "release"
         assert {path: path.read_bytes() for path in preserved} == preserved
     backup_revisions = set()
-    for backup in (state_root / "coexisting/backups").glob("*.sqlite3"):
+    from local_text.managed_backups import SafetyStore
+
+    managed_root = SafetyStore.for_database(database).root
+    for backup in managed_root.glob("*.0"):
         with sqlite3.connect(backup) as connection:
             backup_revisions.add(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()
             )
-    assert ("0008_personal_corrections_v3",) in backup_revisions
+    assert ("0009_correction_deletion_markers",) in backup_revisions
     assert alias.resolve() == dev_checkout / "raycast/open-sayloom.sh"
     assert not (tmp_path / "irrelevant-command-path").exists()
+
+
+def test_unhealthy_maintenance_refuses_restart_without_stopping_service(
+    tmp_path, service_environment
+):
+    upstream, checkout = application_pair(tmp_path)
+    prepared = install(tmp_path, checkout, upstream, "--initialize", "--yes")
+    assert prepared.returncode == 0, prepared.stderr
+    started = stable(tmp_path, checkout, upstream, "start", environment=service_environment)
+    assert started.returncode == 0, started.stderr
+    root = tmp_path / "stable"
+    installed = json.loads((root / "installation.json").read_text())
+    service = tmp_path / f"synthetic-service-{installed['label']}.json"
+    before = {path: path.read_bytes() for path in (service, root / "installation.json")}
+    from local_text.managed_backups import SafetyStore
+
+    status = SafetyStore.for_database(Path(installed["database"])).root / "maintenance-status.json"
+    status.unlink()
+    refused = subprocess.run(
+        [*controller_command(maintenance=False), "--root", str(root), "restart"],
+        env={**os.environ, "HOME": str(tmp_path / "home"), **service_environment},
+        text=True, capture_output=True,
+    )
+    assert refused.returncode != 0
+    assert {path: path.read_bytes() for path in before} == before
+    assert not status.exists()
 
 
 def test_code_only_activation_failure_recovers_previous_runtime(tmp_path, service_environment):
@@ -1423,7 +1484,7 @@ def add_schema_release(upstream: Path, *, fail_live: bool = False) -> str:
     source = upstream / "src/local_text/database.py"
     source.write_text(
         source.read_text().replace(
-            'SCHEMA_REVISION = "0008_personal_corrections_v3"',
+            'SCHEMA_REVISION = "0009_correction_deletion_markers"',
             'SCHEMA_REVISION = "0007_synthetic_release"',
         )
     )
@@ -1434,7 +1495,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0007_synthetic_release"
-down_revision = "0008_personal_corrections_v3"
+down_revision = "0009_correction_deletion_markers"
 
 
 def upgrade():
@@ -1591,7 +1652,7 @@ def test_failed_live_migration_stays_in_maintenance_without_automatic_restore(
             row[1] for row in connection.execute("PRAGMA table_info(targets)")
         }
     record = json.loads((root / "last-update.json").read_text())
-    damaged = Path(record["before_restore"]) / "database.sqlite3"
+    damaged = Path(record["before_restore"])
     assert damaged.is_file()
     with sqlite3.connect(damaged) as connection:
         assert connection.execute(
@@ -1874,16 +1935,22 @@ def test_repair_preserves_wal_data_and_rebuilds_damaged_artifacts(
         preserved = Path(record["preservation"])
         assert (preserved / "controller.py").read_text() == "damaged controller\n"
         assert (preserved / "source.tar").is_file()
-        assert (preserved / "configuration").stat().st_mode & 0o077 == 0
+        retained_configuration = Path(record["configuration_backup"])
+        assert retained_configuration.stat().st_mode & 0o077 == 0
+        assert retained_configuration.read_bytes() == config_before
+        assert not (preserved / "configuration").exists()
 
 
 def test_confirmed_clean_install_keeps_original_and_can_return_to_it(tmp_path, service_environment):
     upstream, checkout = application_pair(tmp_path)
     assert install(tmp_path, checkout, upstream, "--initialize", "--yes").returncode == 0
     environment = publication_environment(upstream, service_environment)
+    started = stable(tmp_path, checkout, upstream, "start", environment=environment)
+    assert started.returncode == 0, started.stderr
     root = tmp_path / "stable"
     original = json.loads((root / "installation.json").read_text())
     database = Path(original["database"])
+    prepare_maintenance(database, tmp_path / "home", environment)
     with sqlite3.connect(database) as connection:
         connection.execute("INSERT INTO app_settings VALUES ('old-only', '73', CURRENT_TIMESTAMP)")
     before = {
@@ -1893,6 +1960,8 @@ def test_confirmed_clean_install_keeps_original_and_can_return_to_it(tmp_path, s
             Path(original["configuration"]),
             root / "installation.json",
             root / "stable.py",
+            Path(original["plist"]),
+            *tmp_path.glob("synthetic-service-*.json"),
         )
     }
     refused = stable(
@@ -1901,6 +1970,34 @@ def test_confirmed_clean_install_keeps_original_and_can_return_to_it(tmp_path, s
     assert refused.returncode != 0, refused.stdout
     assert "cancelled" in refused.stderr
     assert {path: path.read_bytes() for path in before} == before
+    for _ in range(2):
+        paused = stable(
+            tmp_path, checkout, upstream, "--clean-install", "--confirm-clean-install",
+            environment=environment, maintenance=False,
+        )
+        assert paused.returncode != 0, paused.stdout
+        assert "maintenance registration" in paused.stderr
+        assert {path: path.read_bytes() for path in before} == before
+        assert not (root / "maintenance.json").exists()
+        fresh_databases = list(tmp_path.glob("data-clean-*.sqlite3"))
+        assert len(fresh_databases) == 1, "retry must reuse the prepared fresh database"
+    fresh_database = fresh_databases[0]
+    maintenance = tmp_path / "home/.local/share/local-text/managed-backup-maintenance"
+    for command in (("register", "--database", str(fresh_database)), ("run",)):
+        registered = subprocess.run(
+            [sys.executable, str(maintenance / "maintenance.py"), *command],
+            env={**os.environ, "HOME": str(tmp_path / "home"), **environment},
+            text=True, capture_output=True,
+        )
+        assert registered.returncode == 0, registered.stdout + registered.stderr
+        if command[0] == "register":
+            paused = stable(
+                tmp_path, checkout, upstream, "--clean-install", "--confirm-clean-install",
+                environment=environment, maintenance=False,
+            )
+            assert paused.returncode != 0, "registration alone is not maintenance success"
+            assert "wait for successful maintenance" in paused.stderr
+            assert {path: path.read_bytes() for path in before} == before
     accepted = stable(
         tmp_path,
         checkout,
@@ -1908,10 +2005,12 @@ def test_confirmed_clean_install_keeps_original_and_can_return_to_it(tmp_path, s
         "--clean-install",
         "--confirm-clean-install",
         environment=environment,
+        maintenance=False,
     )
     assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    assert not (root / "clean-install-preparation.json").exists()
     installed = json.loads((root / "installation.json").read_text())
-    assert installed["database"] != original["database"]
+    assert installed["database"] == str(fresh_database)
     assert database.read_bytes() == before[database]
     assert Path(original["python"]).is_file()
     with sqlite3.connect(installed["database"]) as fresh:
@@ -2050,7 +2149,7 @@ def test_populated_guard_refuses_without_mutation_and_clean_is_a_different_datab
             "SELECT value_json FROM app_settings WHERE key = 'keep'"
         ).fetchone() == ("219",)
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0008_personal_corrections_v3",
+            "0009_correction_deletion_markers",
         )
     with sqlite3.connect(fresh) as connection:
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
@@ -2076,6 +2175,9 @@ def protocol_one_mismatch(tmp_path: Path, service_environment: dict):
     external.mkdir()
     old = external / "old-controller.py"
     old.write_text(json_only)
+    # A relocated controller is a pinned bundle, never an import from a mutable checkout.
+    for name in ("managed_backups.py", "correction_deletion.py"):
+        shutil.copyfile(upstream / "src/local_text" / name, external / name)
     config = tmp_path / "environment.json"
     config.write_text("{}\n")
     config.chmod(0o600)
@@ -2141,6 +2243,7 @@ def protocol_one_mismatch(tmp_path: Path, service_environment: dict):
     assert json.loads(newer.stdout)["schema"]["state"] == "current"
     started = invoke(root / "stable.py", "start")
     assert started.returncode == 0, started.stdout + started.stderr
+    prepare_maintenance(tmp_path / "data.sqlite3", tmp_path / "home", environment)
     controller.write_text(current)
     git(upstream, "commit", "-am", "Synthetic protocol-2 target")
     target = git(upstream, "rev-parse", "HEAD")
@@ -2455,13 +2558,32 @@ def test_bootstrap_offers_confirmed_clean_install_after_populated_refusal(
     finally:
         os.close(terminal)
         os.close(input_terminal)
-    assert process.returncode == 0, output
+    assert process.returncode != 0, output
     assert "clean installation [c]" in output
-    assert "Previous interrupted transaction" in output
+    assert "selected state requires explicit maintenance registration" in output
+    assert (root / "maintenance.json").exists(), "retain the refused adoption transaction"
+    assert json.loads((root / "installation.json").read_text())["database"] == str(database)
+    fresh_databases = list(tmp_path.glob("data-clean-*.sqlite3"))
+    assert len(fresh_databases) == 1
+    maintenance = tmp_path / "home/.local/share/local-text/managed-backup-maintenance"
+    for command in (("register", "--database", str(fresh_databases[0])), ("run",)):
+        registered = subprocess.run(
+            [sys.executable, str(maintenance / "maintenance.py"), *command],
+            env=environment, text=True, capture_output=True,
+        )
+        assert registered.returncode == 0, registered.stdout + registered.stderr
+    resumed = subprocess.run(
+        [sys.executable, str(bootstrap), "--revision", target, "--root", str(root),
+         "--clean-install", "--confirm-clean-install"],
+        cwd=external, env=environment, input="", text=True, capture_output=True,
+    )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert "Previous interrupted transaction" in resumed.stdout
+    assert not (root / "clean-install-preparation.json").exists()
     assert not (root / "maintenance.json").exists()
     assert list((root / "backups").glob("*-transaction.json"))
     installed = json.loads((root / "installation.json").read_text())
-    assert installed["database"] != str(database)
+    assert installed["database"] == str(fresh_databases[0])
     assert installed["protocol"] == 2
     assert installed["commit"] == target
     assert database.read_bytes() == before

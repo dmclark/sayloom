@@ -81,6 +81,30 @@ def row_counts(path: Path) -> dict[str, int]:
         }
 
 
+def test_v1_export_keeps_legacy_absence_and_excludes_foreign_evidence(initialized_settings):
+    database = ApplicationDatabase(initialized_settings.database_path)
+    entry, approval_id = historical_approval(database)
+    store = PersonalCorrectionStore(database)
+    exported = store.export()["profile"]
+    assert exported["entries"][0]["id"] == entry.id
+    assert exported["entries"][0]["operation"] is None
+    historical = exported["episodes"][0]
+    assert historical["approval_id"] == approval_id
+    assert historical["correction_contract_version"] == "personal-correction-v1"
+    assert historical["original_text"] is None
+    assert historical["original_revision"] is None
+    assert historical["mappings"][0]["occurrences"] is None
+    assert historical["mappings"][0]["saved_entry_revision"] is None
+    assert historical["mappings"][0]["replacement"] is None
+    with sqlite3.connect(database.path) as connection:
+        connection.execute("PRAGMA ignore_check_constraints=ON")
+        for suffix in ("episodes", "episode_mappings", "events"):
+            connection.execute(f"UPDATE personal_correction_{suffix} SET owner_id='foreign'")
+    isolated = store.export()["profile"]
+    assert isolated["entries"] == exported["entries"]
+    assert isolated["episodes"] == isolated["events"] == []
+
+
 @pytest.mark.parametrize("source_mode,prompt", [("smart", 1), ("user_confirmed", None)])
 def test_v1_writes_and_direct_creation_require_reload_without_writes(
     initialized_settings, source_mode, prompt,

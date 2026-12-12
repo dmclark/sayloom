@@ -11,7 +11,7 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, sessionmaker
 
-SCHEMA_REVISION = "0008_personal_corrections_v3"
+SCHEMA_REVISION = "0009_correction_deletion_markers"
 
 
 class SchemaState(StrEnum):
