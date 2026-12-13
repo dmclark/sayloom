@@ -214,6 +214,48 @@ def test_maintenance_catches_up_while_app_stopped_and_reports_failed_unlink(tmp_
     assert "synthetic configuration" not in (safety_store.root / "safety.json").read_text()
 
 
+def test_selected_maintenance_expires_only_exact_registration(tmp_path):
+    now = datetime.now(UTC) - timedelta(days=3)
+    config = tmp_path / "configuration"
+    config.write_text("synthetic configuration")
+    states, backups = [], []
+    for name in ("selected", "unrelated"):
+        database = tmp_path / f"{name}.sqlite3"
+        store = SafetyStore.for_database(database, clock=lambda: now)
+        with store.operation(create=True) as safety:
+            backups.append(safety.capture_files([config], days=1)[0])
+            states.append({
+                "root": str(store.root), "database": str(database),
+                "lineage_id": safety.lineage_id,
+            })
+    registry = tmp_path / "registry.json"
+    write_json(registry, {"version": 1, "states": states})
+    unrelated_root = Path(states[1]["root"])
+    original = (unrelated_root / "safety.json").read_bytes()
+    now += timedelta(days=2)
+    with pytest.raises(SafetyError, match="exact maintenance registration"):
+        run_maintenance(registry, database=tmp_path / "unknown.sqlite3", clock=lambda: now)
+    result = run_maintenance(
+        registry, database=Path(states[0]["database"]), clock=lambda: now
+    )
+    assert result == {"removed": 1, "states": 1, "failed_state_ids": []}
+    assert not backups[0].exists()
+    assert backups[1].exists()
+    repository = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, str(repository / "scripts/managed-backup-maintenance.py"),
+         "--root", str(tmp_path), "run", "--database", states[0]["database"]],
+        cwd=repository, capture_output=True, text=True, check=True,
+    )
+    assert json.loads(result.stdout) == {"removed": 0, "states": 1, "failed_state_ids": []}
+    assert backups[1].exists()
+    assert (unrelated_root / "safety.json").read_bytes() == original
+    assert not (unrelated_root / "maintenance-status.json").exists()
+    # The hourly/default operation retains its existing all-state scope.
+    assert run_maintenance(registry)["removed"] == 1
+    assert not backups[1].exists()
+
+
 def test_readiness_requires_healthy_hourly_agent_and_recent_success(tmp_path, monkeypatch):
     now = datetime(2026, 1, 1, tzinfo=UTC)
     monkeypatch.setenv("HOME", str(tmp_path))

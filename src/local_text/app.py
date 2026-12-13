@@ -707,6 +707,20 @@ def create_app(
             },
         )
 
+    @application.get("/api/personal-corrections/entries/{entry_id}/history")
+    def personal_correction_history(entry_id: str, response: Response) -> dict[str, object]:
+        require_configuration(require_prompt=False)
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return personal_corrections.entry_history(entry_id)
+        except PersonalCorrectionError as exc:
+            personal_correction_failure(exc)
+        except (SQLAlchemyError, ValueError) as exc:
+            raise HTTPException(
+                503, detail={"code": "personal_correction_history_unavailable"},
+                headers={"Cache-Control": "no-store"},
+            ) from exc
+
     def deletion_response(entry_id, request, response, *, alias_id=None, confirm=False):
         require_configuration(require_prompt=False)
         response.headers["Cache-Control"] = "no-store"

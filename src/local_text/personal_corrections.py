@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from local_text.cleanup import _lexical_tokens
@@ -827,6 +827,54 @@ class PersonalCorrectionStore:
                 entries=self._entry_records(session, entries),
                 authorization_generation=profile.authorization_generation,
             )
+
+    def entry_history(self, entry_id: str) -> dict[str, object]:
+        """Bounded, text-free links into the shared approval inspector."""
+        with self.database.session_factory() as session:
+            session.execute(text("BEGIN"))
+            entry = session.scalar(select(PersonalCorrectionEntry).where(
+                PersonalCorrectionEntry.owner_id == LOCAL_OWNER_ID,
+                PersonalCorrectionEntry.id == entry_id,
+            ))
+            if entry is None:
+                raise PersonalCorrectionNotFoundError("history target not available")
+            linked = select(PersonalCorrectionEpisodeMapping.episode_id).where(
+                PersonalCorrectionEpisodeMapping.owner_id == LOCAL_OWNER_ID,
+                PersonalCorrectionEpisodeMapping.entry_id == entry_id,
+            )
+            episodes = select(PersonalCorrectionEpisode).where(
+                PersonalCorrectionEpisode.owner_id == LOCAL_OWNER_ID,
+                PersonalCorrectionEpisode.id.in_(linked),
+            )
+            events = select(PersonalCorrectionEvent).where(
+                PersonalCorrectionEvent.owner_id == LOCAL_OWNER_ID,
+                PersonalCorrectionEvent.entry_id == entry_id,
+            )
+            return {
+                "entry_id": entry_id,
+                "revision": entry.revision,
+                "episode_count": session.scalar(
+                    select(func.count()).select_from(episodes.subquery())
+                ),
+                "event_count": session.scalar(select(func.count()).select_from(events.subquery())),
+                "episodes": [
+                    {"approval_id": item.approval_id, "created_at": _utc(item.created_at),
+                     "correction_contract_version": item.correction_contract_version}
+                    for item in session.scalars(episodes.order_by(
+                        PersonalCorrectionEpisode.created_at.desc(),
+                        PersonalCorrectionEpisode.id.desc(),
+                    ).limit(20))
+                ],
+                "events": [
+                    {"id": item.id, "episode_id": item.episode_id, "alias_id": item.alias_id,
+                     "use_id": item.use_id, "event_type": item.event_type,
+                     "occurred_at": _utc(item.occurred_at)}
+                    for item in session.scalars(events.order_by(
+                        PersonalCorrectionEvent.occurred_at.desc(),
+                        PersonalCorrectionEvent.id.desc(),
+                    ).limit(20))
+                ],
+            }
 
     def set_profile_enabled(
         self, enabled: bool, *, expected_authorization_generation: int

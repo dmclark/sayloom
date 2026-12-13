@@ -71,6 +71,15 @@
     personalCorrectionsState: document.querySelector("#personal-corrections-state"),
     personalCorrectionsEmpty: document.querySelector("#personal-corrections-empty"),
     personalCorrectionList: document.querySelector("#personal-correction-list"),
+    personalCorrectionsReload: document.querySelector("#personal-corrections-reload"),
+    deletionDialog: document.querySelector("#correction-deletion-dialog"),
+    deletionTitle: document.querySelector("#correction-deletion-title"),
+    deletionTarget: document.querySelector("#correction-deletion-target"),
+    deletionCounts: document.querySelector("#correction-deletion-counts"),
+    deletionUnderstood: document.querySelector("#correction-deletion-understood"),
+    deletionState: document.querySelector("#correction-deletion-state"),
+    deletionCancel: document.querySelector("#correction-deletion-cancel"),
+    deletionConfirm: document.querySelector("#correction-deletion-confirm"),
     approvalsLatest: document.querySelector("#approvals-latest"),
     approvalsOlder: document.querySelector("#approvals-older"),
     approvalsState: document.querySelector("#approvals-state"),
@@ -1614,18 +1623,39 @@
     elements.personalCorrectionsEmpty.hidden = entries.length > 0;
     elements.personalCorrectionList.textContent = "";
     entries.forEach((entry) => {
-      const form = document.createElement("form");
+      const form = document.createElement("article");
+      form.dataset.entryId = entry.id;
       const header = document.createElement("header");
       const title = document.createElement("h4");
       const enabledLabel = document.createElement("label");
       const enabledInput = document.createElement("input");
       const fields = document.createElement("div");
       const term = personalCorrectionField("Reusable intended phrase", entry.intended_term);
-      const aliases = personalCorrectionField(
-        "Reusable before phrases",
-        entry.aliases.map((alias) => alias.observed_alias).join("\n"),
-        true,
-      );
+      const aliases = document.createElement("section");
+      const aliasTitle = document.createElement("h5");
+      aliasTitle.textContent = "Reusable before phrases";
+      aliases.append(aliasTitle);
+      entry.aliases.forEach((alias) => {
+        const row = document.createElement("div");
+        row.className = "personal-correction-alias";
+        row.dataset.aliasId = alias.id;
+        const phrase = document.createElement("span");
+        phrase.textContent = alias.observed_alias;
+        const remove = document.createElement("button");
+        remove.className = "button button-quiet";
+        remove.type = "button";
+        remove.textContent = "Remove alias…";
+        remove.addEventListener("click", () => previewCorrectionDeletion(entry, alias));
+        row.append(phrase, remove);
+        if (alias.ambiguous) {
+          const warning = document.createElement("span");
+          warning.className = "personal-correction-alias-warning";
+          warning.textContent = "This alias also appears under another intended term.";
+          row.append(warning);
+        }
+        aliases.append(row);
+      });
+      if (!entry.aliases.length) aliases.append("No aliases remain.");
       const context = personalCorrectionField(
         "Applicability context", entry.applicability_context || "", true,
       );
@@ -1640,28 +1670,190 @@
       enabledLabel.append(enabledInput, document.createTextNode("Enabled"));
       header.append(title, enabledLabel);
       fields.className = "personal-correction-fields";
-      fields.append(term.label, aliases.label, context.label);
-      entry.aliases.filter((alias) => alias.ambiguous).forEach(() => {
-        const warning = document.createElement("span");
-        warning.className = "personal-correction-alias-warning";
-        warning.textContent = "This alias also appears under another intended term.";
-        aliases.label.append(warning);
-      });
-      state.textContent = `Revision ${entry.revision} · Read only; reviewed management is not yet available.`;
+      fields.append(term.label, aliases, context.label);
+      state.textContent = `${entry.operation || "Legacy operation not recorded"} · Revision ${entry.revision} · ${entry.enabled ? "Enabled" : "Disabled; evidence retained"}`;
       state.setAttribute("role", "status");
-      footer.append(state);
-      form.append(header, fields, footer);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "button button-quiet";
+      remove.textContent = "Delete correction…";
+      remove.addEventListener("click", () => previewCorrectionDeletion(entry));
+      footer.append(state, remove);
+      const metadata = document.createElement("details");
+      metadata.className = "personal-correction-metadata";
+      const summary = document.createElement("summary");
+      summary.textContent = "Identifiers and timestamps";
+      metadata.append(summary);
+      approvalText(metadata, "Current saved fields", entry);
+      const history = document.createElement("details");
+      history.className = "personal-correction-history";
+      const historyTitle = document.createElement("summary");
+      historyTitle.textContent = "Linked approvals and event history";
+      history.append(historyTitle);
+      history.addEventListener("toggle", () => {
+        if (history.open && history.childElementCount === 1) loadCorrectionHistory(entry, history);
+      });
+      form.append(header, fields, footer, metadata, history);
       elements.personalCorrectionList.append(form);
     });
   }
 
+  let correctionLoadRequest = 0;
+  let deletionRequest = 0;
+  let deletionSelection = null;
+  let deletionPending = false;
+
+  async function loadCorrectionHistory(entry, container) {
+    const state = document.createElement("p");
+    state.setAttribute("role", "status");
+    state.textContent = "Reading history…";
+    container.append(state);
+    try {
+      const response = await fetch(`/api/personal-corrections/entries/${entry.id}/history`, { cache: "no-store" });
+      if (!response.ok) throw new Error("unavailable");
+      const history = await readJson(response, "Correction history");
+      if (!container.isConnected) return;
+      if (history?.entry_id !== entry.id || !Array.isArray(history.episodes)
+        || !Array.isArray(history.events) || history.episodes.length > 20 || history.events.length > 20) {
+        throw new Error("invalid history");
+      }
+      state.textContent = `${history.episode_count} linked approvals · ${history.event_count} events. Showing the latest 20 of each at most. Historical evidence is separate from current wording; legacy fields may be absent.`;
+      history.episodes.forEach((episode) => {
+        const inspect = document.createElement("button");
+        inspect.className = "button button-quiet";
+        inspect.type = "button";
+        inspect.textContent = `${episode.created_at} · ${episode.correction_contract_version} · Inspect approval`;
+        inspect.addEventListener("click", () => {
+          inspectApproval(episode.approval_id);
+          elements.approvalDetailState.scrollIntoView({ block: "start" });
+        });
+        container.append(inspect);
+      });
+      approvalText(container, "Content-minimized events", history.events);
+    } catch {
+      if (container.isConnected) state.textContent = "History could not be read. Reload corrections to retry; no save outcome can be inferred.";
+    }
+  }
+
+  function closeCorrectionDeletion() {
+    ++deletionRequest;
+    deletionSelection = null;
+    elements.deletionUnderstood.checked = false;
+    elements.deletionConfirm.disabled = true;
+    elements.deletionTarget.textContent = "";
+    elements.deletionCounts.textContent = "";
+    elements.deletionState.textContent = "";
+    if (elements.deletionDialog.open) elements.deletionDialog.close();
+  }
+
+  async function previewCorrectionDeletion(entry, alias = null) {
+    if (deletionPending) return;
+    closeCorrectionDeletion();
+    const request = deletionRequest;
+    const path = `/api/personal-corrections/entries/${entry.id}`
+      + (alias ? `/aliases/${alias.id}` : "");
+    const conditions = {
+      expected_revision: entry.revision,
+      expected_authorization_generation: personalCorrectionProfile.authorization_generation,
+    };
+    elements.deletionTitle.textContent = alias ? "Remove this alias?" : "Delete this correction?";
+    elements.deletionTarget.textContent = alias ? alias.observed_alias : entry.intended_term;
+    elements.deletionState.textContent = "Reading the shared-evidence deletion preview…";
+    elements.deletionDialog.showModal();
+    elements.deletionCancel.focus();
+    try {
+      const response = await fetch(path + "/deletion-preview", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        cache: "no-store", body: JSON.stringify(conditions),
+      });
+      const preview = response.ok ? await readJson(response, "Deletion preview") : null;
+      if (request !== deletionRequest) return;
+      if (!response.ok) {
+        elements.deletionState.textContent = response.status === 409 || response.status === 404
+          ? "This correction changed or is unavailable. Cancel and reload corrections, then review a new preview. Nothing was deleted."
+          : "Deletion preview could not be read. Nothing was deleted. Cancel and reload corrections to retry.";
+        return;
+      }
+      const counts = [preview?.affected_episode_count, preview?.affected_mapping_count,
+        preview?.affected_event_count, preview?.surviving_entry_count];
+      if (preview?.target?.entry_id !== entry.id || preview.target.alias_id !== (alias?.id || null)
+        || preview.expected_revision !== conditions.expected_revision
+        || preview.expected_authorization_generation !== conditions.expected_authorization_generation
+        || preview.scope !== "current_state_live_database"
+        || !/^[0-9a-f]{64}$/.test(preview.graph_fingerprint)
+        || !counts.every(value => Number.isSafeInteger(value) && value >= 0)) {
+        throw new Error("invalid preview");
+      }
+      deletionSelection = { path, conditions: { ...conditions, graph_fingerprint: preview.graph_fingerprint } };
+      elements.deletionCounts.textContent = `${counts[0]} entire shared approvals · ${counts[1]} mappings · ${counts[2]} events will be removed. ${counts[3]} surviving corrections keep their wording but lose this shared evidence.`;
+      elements.deletionState.textContent = "Review the consequences, then explicitly confirm. Cancellation changes nothing.";
+      elements.deletionConfirm.disabled = !elements.deletionUnderstood.checked;
+    } catch {
+      if (request === deletionRequest) elements.deletionState.textContent = "Deletion preview could not be read. Nothing was deleted. Cancel and reload corrections to retry.";
+    }
+  }
+
+  elements.deletionCancel.addEventListener("click", closeCorrectionDeletion);
+  elements.deletionDialog.addEventListener("cancel", (event) => {
+    if (deletionPending) event.preventDefault();
+    else closeCorrectionDeletion();
+  });
+  elements.deletionUnderstood.addEventListener("change", () => {
+    elements.deletionConfirm.disabled = !deletionSelection || !elements.deletionUnderstood.checked;
+  });
+  elements.deletionConfirm.addEventListener("click", async () => {
+    if (!deletionSelection || !elements.deletionUnderstood.checked) return;
+    const { path, conditions } = deletionSelection;
+    deletionSelection = null; // A confirmation is single-use, even if its acknowledgement is lost.
+    deletionPending = true;
+    elements.deletionConfirm.disabled = true;
+    elements.deletionCancel.disabled = true;
+    elements.deletionUnderstood.disabled = true;
+    elements.deletionState.textContent = "Deleting from this state…";
+    ++correctionLoadRequest;
+    elements.personalCorrectionList.replaceChildren();
+    ++approvalPageRequest;
+    closeApprovalDetail();
+    elements.approvalsList.replaceChildren();
+    let message;
+    try {
+      const response = await fetch(path, {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        cache: "no-store", body: JSON.stringify(conditions),
+      });
+      message = response.ok ? "Deletion completed in this state's live database. Other states, user exports and older protected backups were not deleted."
+        : response.status === 409 ? "Deletion refused because the correction or shared evidence changed. Nothing was overwritten. Review a fresh preview before deleting."
+          : "Deletion outcome is unknown. Reload current corrections and inspect approval detail; do not automatically retry or resubmit an old approval.";
+    } catch {
+      message = "Deletion outcome is unknown. Reload current corrections and inspect approval detail; do not automatically retry or resubmit an old approval.";
+    }
+    closeCorrectionDeletion();
+    deletionPending = false;
+    elements.deletionCancel.disabled = false;
+    elements.deletionUnderstood.disabled = false;
+    // Retire all old management/history DOM before re-reading after a possible commit.
+    personalCorrectionProfile = { ...personalCorrectionProfile, entries: [] };
+    ++correctionLoadRequest;
+    elements.personalCorrectionList.replaceChildren();
+    preparedReview.invalidate();
+    preparedReview.request();
+    if (!elements.settingsManager.hidden) {
+      try { await loadPersonalCorrections(); } catch { message += " Current corrections could not be reloaded."; }
+      loadApprovalPage();
+    }
+    elements.personalCorrectionsState.textContent = message;
+  });
+
   async function loadPersonalCorrections() {
-    const response = await fetch("/api/personal-corrections");
+    const request = ++correctionLoadRequest;
+    const response = await fetch("/api/personal-corrections", { cache: "no-store" });
     if (!response.ok) throw await safeHttpError(response, "Personal corrections loading");
     const profile = await readJson(response, "Personal corrections loading");
     if (!profile || typeof profile.enabled !== "boolean" || !Array.isArray(profile.entries)) {
       throw malformedResponseError("Personal corrections loading", response.status);
     }
+    if (request !== correctionLoadRequest) return;
+    closeCorrectionDeletion();
     const changed = personalCorrectionProfile.application_instance_id
       && (profile.application_instance_id !== personalCorrectionProfile.application_instance_id
         || profile.authorization_generation !== personalCorrectionProfile.authorization_generation);
@@ -1958,6 +2150,9 @@
     elements.navSettings.toggleAttribute("aria-current", settingsVisible);
     if (!settingsVisible && elements.targetDialog.open) elements.targetDialog.close();
     if (!settingsVisible) {
+      closeCorrectionDeletion();
+      ++correctionLoadRequest;
+      elements.personalCorrectionList.replaceChildren();
       ++approvalPageRequest;
       closeApprovalDetail();
     }
@@ -1986,6 +2181,11 @@
     showDestination("workspace");
   });
   elements.navSettings.addEventListener("click", () => showDestination("settings"));
+  elements.personalCorrectionsReload.addEventListener("click", async () => {
+    closeCorrectionDeletion();
+    try { await loadPersonalCorrections(); }
+    catch { elements.personalCorrectionsState.textContent = "Personal corrections could not be reloaded. Retry when ready."; }
+  });
   elements.personalCorrectionsToggle.addEventListener("click", async () => {
     elements.personalCorrectionsToggle.disabled = true;
     elements.personalCorrectionsState.textContent = "Saving…";

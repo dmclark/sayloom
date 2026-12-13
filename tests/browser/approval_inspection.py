@@ -229,8 +229,153 @@ const assert = require('node:assert/strict');
 """
 
 
-def run(serve=False):
-    scratch = ROOT / ".amp/in/orb-backup"
+MANAGEMENT_CHECKS = r"""
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const assert = require('node:assert/strict');
+(async () => {
+  const browser = await chromium.launch({headless:true,
+    ...(process.env.CHROMIUM_EXECUTABLE ? {executablePath:process.env.CHROMIUM_EXECUTABLE} : {})});
+  try {
+    const page=await browser.newPage({viewport:{width:1280,height:1000},deviceScaleFactor:1});
+    page.setDefaultTimeout(8000);
+    const errors=[], writes=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('request',r=>{if(r.url().includes('/api/') && r.method()!=='GET')
+      writes.push({path:new URL(r.url()).pathname,method:r.method()});});
+    const base=process.argv[1], api='/api/personal-corrections';
+    const fixture=await (await page.request.get(base+'/__fixture/state')).json();
+    const profile=async()=>await (await page.request.get(base+api)).json();
+    const exported=async()=>await (await page.request.get(base+api+'/export')).json();
+    await page.goto(base);
+    await page.fill('#original-text','Unrelated current passage');
+    await page.waitForLoadState('networkidle');
+    const output=()=>page.evaluate(()=>['#original-text','#prepared-text'].map(s=>
+      document.querySelector(s).value).concat(document.querySelector('#outgoing-kind').textContent));
+    const before=await output();
+    const outgoingWrites=writes.filter(r=>r.path==='/api/outgoing-state').length;
+    await page.click('#nav-settings');
+    await page.waitForSelector('.personal-correction-card');
+    const initial=await profile();
+    const target=initial.entries.find(e=>e.intended_term==='ochre');
+    const alias=target.aliases.find(a=>a.observed_alias==='umber');
+    const path=api+'/entries/'+target.id;
+    const card=()=>page.locator(`[data-entry-id="${target.id}"]`);
+    const legacy=page.locator('[data-entry-id="entry"]');
+    await legacy.locator('.personal-correction-history > summary').click();
+    await page.waitForFunction(()=>document.querySelector(
+      '[data-entry-id="entry"] .personal-correction-history')
+      .textContent.includes('2 linked approvals'));
+    assert((await legacy.textContent()).includes('Disabled; evidence retained'));
+    assert((await card().textContent()).includes('This alias also appears'));
+    assert.equal(await card().locator('input[type=checkbox]').isDisabled(),true);
+    await card().locator('.personal-correction-metadata > summary').click();
+    assert((await card().textContent()).includes(target.id));
+    assert((await card().textContent()).includes('"reusable_before_text": "umber"'));
+    if(process.env.CAPTURE_DIR) await legacy.screenshot({
+      path:process.env.CAPTURE_DIR+'/135-management-history.png'});
+    const dialog=page.locator('#correction-deletion-dialog');
+    const preview=async(aliasOnly=false)=>{
+      await (aliasOnly ? card().locator(`[data-alias-id="${alias.id}"] button`)
+        : card().getByRole('button',{name:'Delete correction…',exact:true})).click();
+      await page.waitForFunction(()=>document.querySelector('#correction-deletion-state')
+        .textContent.startsWith('Review the consequences'));
+      assert(await page.isDisabled('#correction-deletion-confirm'));
+    };
+    const confirm=async()=>{
+      await page.check('#correction-deletion-understood');
+      await page.click('#correction-deletion-confirm');
+      await page.waitForFunction(()=>!document.querySelector('#correction-deletion-dialog').open);
+      await page.waitForFunction(()=>document.querySelector('#personal-corrections-state')
+        .textContent.startsWith('Deletion'));
+    };
+    const snapshot=(await exported()).profile;
+    await preview();
+    assert((await dialog.textContent()).includes('21 entire shared approvals'));
+    assert((await dialog.textContent()).includes('30 days by default'));
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'correction-deletion-cancel');
+    if(process.env.CAPTURE_DIR) await dialog.screenshot({
+      path:process.env.CAPTURE_DIR+'/135-deletion-confirmation.png'});
+    await page.click('#correction-deletion-cancel');
+    assert.deepEqual((await exported()).profile,snapshot);
+    const deletions=()=>writes.filter(r=>r.method==='DELETE' && r.path.startsWith(api));
+    assert.equal(deletions().length,0);
+
+    // A revision that changes after preview must survive the old confirmation.
+    await preview();
+    await page.request.post(base+'/__fixture/revise');
+    await confirm();
+    await page.waitForFunction(()=>document.querySelector('#personal-corrections-state')
+      .textContent.includes('Deletion refused'));
+    assert.equal((await profile()).entries.find(e=>e.id===target.id).revision,9);
+    if(process.env.CAPTURE_DIR) await page.locator('.personal-corrections-settings')
+      .screenshot({path:process.env.CAPTURE_DIR+'/135-deletion-conflict.png'});
+
+    // The real alias cascade commits, but only its HTTP acknowledgement is lost.
+    // Hold old history and detail reads across deletion; neither may reappear.
+    const held=[];
+    await page.route('**/entries/'+target.id+'/history',async route=>{
+      const response=await route.fetch();
+      await new Promise(resolve=>held.push(async()=>{await route.fulfill({response});resolve();}));
+    });
+    await card().locator('.personal-correction-history > summary').click();
+    while(!held.length) await page.waitForTimeout(10);
+    await page.route('**/episodes/'+fixture.v3,async route=>{
+      const response=await route.fetch();
+      await new Promise(resolve=>held.push(async()=>{await route.fulfill({response});resolve();}));
+    });
+    await page.fill('#approval-uuid',fixture.v3); await page.click('#approval-lookup button');
+    while(held.length<2) await page.waitForTimeout(10);
+    await page.route('**/entries/'+target.id+'/aliases/'+alias.id,async route=>{
+      assert.equal(route.request().method(),'DELETE');
+      const response=await route.fetch(); assert.equal(response.status(),200);
+      await route.abort('failed');
+    });
+    await preview(true); await confirm();
+    await page.waitForFunction(()=>document.querySelector('#personal-corrections-state')
+      .textContent.includes('outcome is unknown'));
+    for(const release of held) await release();
+    await page.unroute('**/entries/'+target.id+'/history');
+    await page.unroute('**/episodes/'+fixture.v3);
+    await page.unroute('**/entries/'+target.id+'/aliases/'+alias.id);
+    await page.waitForLoadState('networkidle');
+    assert.equal(await page.locator('#approval-detail').textContent(),'');
+    assert(!await card().locator('.personal-correction-history').evaluate(e=>e.open));
+    const retained=(await profile()).entries.find(e=>e.id===target.id);
+    assert.equal(retained.revision,10);
+    assert.deepEqual(retained.aliases.map(a=>a.observed_alias),['umberr']);
+    assert.equal(deletions().length,2);
+    assert.equal((await page.request.get(base+api+'/episodes/'+fixture.v3)).status(),404);
+    const after=await exported();
+    assert.equal(after.schema_version,'personal-corrections-export-v2');
+    assert(!JSON.stringify(after).includes(fixture.original));
+    assert.equal(after.profile.episodes.length,2); // v1/v2 unrelated evidence survives.
+    assert.equal(after.profile.entries.length,initial.entries.length);
+    // Explicit entry deletion removes the residual parent/alias, not other entries.
+    await preview(); await confirm();
+    assert(!(await profile()).entries.some(e=>e.id===target.id));
+    assert.equal((await page.request.get(base+path+'/history')).status(),404);
+    assert.equal(deletions().length,3);
+    assert.deepEqual(await output(),before);
+    assert.equal(writes.filter(r=>r.path==='/api/outgoing-state').length,outgoingWrites);
+    assert(!writes.some(r=>/cleanup|inspect|deliver|publish/.test(r.path)));
+    assert(!writes.some(r=>!r.path.startsWith(api) && r.path!='/api/outgoing-state'));
+    assert.equal(await page.evaluate(()=>sessionStorage.length),0);
+    assert(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes('umber'));
+    assert.deepEqual(errors,[]);
+    console.log(JSON.stringify({passed:true,checks:[
+      'disabled/ambiguous management and bounded history',
+      'current fields and shared inspector','explicit consent and read-only cancellation',
+      'revision conflict','real alias deletion with lost acknowledgement and no retry',
+      'late history/detail suppression','shared Original absent from detail/export',
+      'surviving entry/alias and unrelated legacy evidence','explicit residual entry deletion',
+      'unchanged Original/Prepared/Outgoing and no provider/delivery/storage effects']}));
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e.stack);process.exit(1)});
+"""
+
+
+def run(serve=False, management=False):
+    scratch = Path(os.environ.get("TMPDIR", ROOT / ".amp/in/tmp")).resolve()
     scratch.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="approval-inspection-", dir=scratch) as temporary:
         database, v2 = populated_v2(Path(temporary) / "synthetic.sqlite3")
@@ -290,6 +435,19 @@ def run(serve=False):
                 "SET intended_term='ochre', intended_key='ochre' "
                 "WHERE intended_term='amber'"
             )
+            if management:
+                for entry_id, phrase in [("entry", "umber"), (None, "umberr")]:
+                    if entry_id is None:
+                        entry_id = db.execute(
+                            "SELECT id FROM personal_correction_entries WHERE intended_term='ochre'"
+                        ).fetchone()[0]
+                    db.execute(
+                        "INSERT INTO personal_correction_aliases "
+                        "(id, owner_id, entry_id, observed_alias, alias_key, "
+                        "created_at, updated_at) "
+                        "VALUES (?, 'local', ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                        (str(uuid4()), entry_id, phrase, phrase),
+                    )
         settings = Settings(Profile.DEVELOPMENT, database_path=database.path)
         client = TestClient(create_app(settings))
         # This pending request represents a frozen approval sent before a restart.
@@ -326,6 +484,10 @@ def run(serve=False):
                             (saved_id,),
                         )
                     payload, status, headers = b"{}", 200, {}
+                elif self.path == "/__fixture/revise" and management:
+                    with sqlite3.connect(database.path) as db:
+                        db.execute("UPDATE personal_correction_entries SET revision=revision+1")
+                    payload, status, headers = b"{}", 200, {}
                 else:
                     response = client.request(
                         self.command,
@@ -345,7 +507,7 @@ def run(serve=False):
                 self.end_headers()
                 self.wfile.write(payload)
 
-            do_GET = do_POST = handle_request
+            do_GET = do_POST = do_DELETE = handle_request
 
         server = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("PORT", "0"))), Handler)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -359,7 +521,8 @@ def run(serve=False):
                 worker.join()
             else:
                 result = subprocess.run(
-                    ["node", "-e", CHECKS, f"http://127.0.0.1:{server.server_port}"],
+                    ["node", "-e", MANAGEMENT_CHECKS if management else CHECKS,
+                     f"http://127.0.0.1:{server.server_port}"],
                     cwd=ROOT,
                     env=os.environ,
                     capture_output=True,
@@ -371,7 +534,7 @@ def run(serve=False):
                     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
                     assert db.execute(
                         "SELECT COUNT(*) FROM personal_correction_episodes"
-                    ).fetchone() == (23,)
+                    ).fetchone() == ((2,) if management else (23,))
                 print(result.stdout.strip())
         finally:
             server.shutdown()
@@ -384,4 +547,6 @@ def run(serve=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serve", action="store_true")
-    run(parser.parse_args().serve)
+    parser.add_argument("--management", action="store_true")
+    args = parser.parse_args()
+    run(args.serve, args.management)

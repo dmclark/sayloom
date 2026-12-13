@@ -245,7 +245,7 @@
               <div class="settings-section-heading">
                 <div>
                   <h3 id="personal-corrections-title">Personal corrections</h3>
-                  <p>Save only through explicit Personal Correction review. Saved mappings are read only here; contextual reuse is not yet active.</p>
+                  <p>Save wording only through explicit Personal Correction review. Inspect or delete saved corrections in this state below; contextual reuse is not yet active.</p>
                 </div>
                 <button id="personal-corrections-toggle" class="button" type="button">Enable Personal corrections</button>
               </div>
@@ -253,6 +253,7 @@
                 Loading Personal corrections…
               </p>
               <p id="personal-corrections-empty" class="personal-corrections-empty">No corrections saved yet.</p>
+              <button id="personal-corrections-reload" class="button button-quiet" type="button">Reload corrections</button>
               <div id="personal-correction-list" class="personal-correction-list" aria-label="Saved Personal corrections"></div>
             </section>
             <section class="settings-section" id="approval-inspection" aria-labelledby="approval-inspection-title">
@@ -399,6 +400,18 @@
       </section>
     </main>
 
+    <dialog id="correction-deletion-dialog" class="error-details-dialog correction-deletion-dialog" aria-labelledby="correction-deletion-title" aria-describedby="correction-deletion-disclosure">
+      <h3 id="correction-deletion-title">Delete saved correction?</h3>
+      <p id="correction-deletion-target"></p>
+      <p id="correction-deletion-counts"></p>
+      <p id="correction-deletion-disclosure">This deletes the entire shared approvals, including their exact Original and other mappings' history. Other current corrections remain. Only this state's live database is changed. Older protected managed backups may retain wording until expiry (30 days by default, with a configuration override). User-created exports and other states are not deleted. This is deletion, not a wording edit or reversible disablement.</p>
+      <label class="correction-deletion-acknowledgement"><input id="correction-deletion-understood" type="checkbox">I understand that other corrections can lose their shared approval evidence.</label>
+      <p id="correction-deletion-state" role="status" aria-live="polite"></p>
+      <div class="correction-deletion-actions">
+        <button id="correction-deletion-cancel" class="button button-quiet" type="button">Cancel</button>
+        <button id="correction-deletion-confirm" class="button" type="button" disabled>Delete from this state</button>
+      </div>
+    </dialog>
     <dialog id="error-details-dialog" class="error-details-dialog" aria-labelledby="error-details-title">
       <div class="error-sheet">
         <header class="error-sheet-header">

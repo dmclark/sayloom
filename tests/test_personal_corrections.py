@@ -516,7 +516,7 @@ def test_personal_corrections_settings_surface_supports_empty_populated_and_narr
     assert 'id="personal-correction-form"' not in page
     assert 'id="personal-correction-list"' in page
     assert "No corrections saved yet" in page
-    assert 'fetch("/api/personal-corrections")' in script
+    assert 'fetch("/api/personal-corrections", { cache: "no-store" })' in script
     assert 'method: "POST"' in script
     assert (
         "expected_authorization_generation: personalCorrectionProfile.authorization_generation"
