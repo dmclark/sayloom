@@ -1038,6 +1038,63 @@ def test_recent_is_content_free_keyset_and_owner_scoped(store, client):
     assert client.get(PATH + "/" + str(uuid4())).status_code == 404
 
 
+def test_entry_history_is_bounded_content_minimized_and_read_only(store, client, monkeypatch):
+    import local_text.prepared_corrections as prepared
+
+    monkeypatch.setattr(prepared, "utc_now", lambda: datetime(2026, 12, 3, tzinfo=UTC))
+    saved = [save(store, approval(store.application_instance_id))[0] for _ in range(22)]
+    independent, _ = save(store, approval(
+        store.application_instance_id, original_text="tan", mappings=[mapping("tan", "teal")],
+    ))
+    target = saved[0]["approval"]["mappings"][0]["entry_id"]
+    with sqlite3.connect(store.database.path) as db:
+        db.execute("UPDATE personal_correction_entries SET enabled=0 WHERE id=?", (target,))
+    before = snapshot(store.database.path)
+    response = client.get(f"/api/personal-corrections/entries/{target}/history")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    history = response.json()
+    assert history["episode_count"] == history["event_count"] == 22
+    assert len(history["episodes"]) == len(history["events"]) == 20
+    ordered = sorted(saved, key=lambda item: item["approval"]["id"], reverse=True)
+    assert [item["approval_id"] for item in history["episodes"]] == [
+        item["approval"]["approval_id"] for item in ordered[:20]
+    ]
+    assert set(history["episodes"][0]) == {
+        "approval_id", "created_at", "correction_contract_version",
+    }
+    assert all(set(item) == {
+        "id", "episode_id", "alias_id", "use_id", "event_type", "occurred_at",
+    } for item in history["events"])
+    assert independent["approval"]["approval_id"] not in response.text
+    for private in ("umber", "amber", "tan", "teal", "original_text", "owner_id"):
+        assert private not in response.text
+    missing = client.get(f"/api/personal-corrections/entries/{uuid4()}/history")
+    assert missing.status_code == 404
+    assert missing.headers["cache-control"] == "no-store"
+    assert snapshot(store.database.path) == before
+
+
+def test_entry_history_loses_shared_evidence_after_deletion(client):
+    payload = client_approval(client, original_text="umber tan", mappings=[
+        mapping(), mapping("tan", "teal", start=6),
+    ])
+    saved = client.post(PATH, json=payload).json()
+    target, survivor = saved["approval"]["mappings"]
+    path = f"/api/personal-corrections/entries/{target['entry_id']}"
+    conditions = {"expected_revision": 1, "expected_authorization_generation": 0}
+    preview = client.post(path + "/deletion-preview", json=conditions).json()
+    assert client.request("DELETE", path, json={
+        **conditions, "graph_fingerprint": preview["graph_fingerprint"],
+    }).status_code == 200
+    assert client.get(path + "/history").status_code == 404
+    retained = client.get(
+        f"/api/personal-corrections/entries/{survivor['entry_id']}/history"
+    ).json()
+    assert retained["episode_count"] == retained["event_count"] == 0
+    assert retained["episodes"] == retained["events"] == []
+
+
 def test_recent_ties_and_deleted_page_boundary_remain_read_only(store, client, monkeypatch):
     # Equal timestamps must use the episode ID, including when that boundary is deleted.
     import local_text.prepared_corrections as prepared

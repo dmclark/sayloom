@@ -493,6 +493,24 @@ main { padding-top: 8px; }
 }
 .personal-correction-card footer { display: flex; align-items: center; gap: 12px; }
 .personal-correction-card footer span { color: var(--muted); font-size: 0.68rem; }
+.personal-correction-fields h5 { margin: 0 0 6px; color: var(--muted); font-size: 0.68rem; }
+.personal-correction-alias { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.personal-correction-alias > span { overflow-wrap: anywhere; font-size: 0.78rem; }
+.personal-correction-alias .button { padding: 5px 8px; font-size: 0.68rem; }
+.personal-correction-card > details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.personal-correction-card summary { cursor: pointer; color: var(--blue-dark); font-size: 0.76rem; }
+.personal-correction-card details p { font-size: 0.76rem; line-height: 1.5; }
+.personal-correction-card details h5 { margin: 12px 0 6px; font-size: 0.72rem; color: var(--muted); }
+.personal-correction-card pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.72rem; }
+.personal-correction-history > .button { display: block; margin-top: 6px; text-align: left; white-space: normal; }
+.error-details-dialog.correction-deletion-dialog { padding: 24px 28px; }
+.correction-deletion-dialog h3 { margin-top: 0; font: 500 1.3rem/1.25 "Iowan Old Style", Palatino, serif; }
+.correction-deletion-dialog p { overflow-wrap: anywhere; font-size: 0.82rem; line-height: 1.5; }
+#correction-deletion-target { font-weight: 700; white-space: pre-wrap; }
+#correction-deletion-counts { color: var(--blue-dark); }
+.correction-deletion-acknowledgement { display: flex; align-items: start; gap: 10px; font-size: 0.82rem; line-height: 1.5; }
+.correction-deletion-acknowledgement input { flex-shrink: 0; margin-top: 4px; }
+.correction-deletion-actions { display: flex; justify-content: end; gap: 10px; margin-top: 20px; }
 
 .approval-summaries { display: grid; gap: 6px; padding: 0; list-style: none; }
 .approval-summaries .button { text-align: left; white-space: normal; overflow-wrap: anywhere; }
