@@ -12,9 +12,12 @@ import sys
 import time
 from pathlib import Path
 from types import ModuleType
+from uuid import uuid4
 
 import pytest
 from managed_backup_fixtures import prepare_maintenance
+
+from local_text.managed_backups import SafetyStore
 
 REPOSITORY_ROOT = Path(__file__).parent.parent
 
@@ -531,6 +534,26 @@ def test_named_development_state_is_explicit_read_only_then_initialized(tmp_path
     assert "focused-work" in rendered
     assert str(manifest["port"]) in rendered
     assert "__" not in rendered
+
+
+@pytest.mark.parametrize("command", ["init", "initialize"])
+def test_plain_init_prepares_only_selected_database_without_maintenance(tmp_path: Path, command):
+    root = tmp_path / "states with spaces"
+    home = tmp_path / "home"
+    environment = {**os.environ, "HOME": str(home)}
+    result = run_dev(root, "create", "selected", environment=environment)
+    assert result.returncode == 0, result.stderr
+    peer = write_foreign_state(
+        root, name="peer", repository=tmp_path / "peer-checkout", port=unused_port()
+    )
+    original_peer = peer.read_bytes()
+    maintenance = home / ".local/share/local-text/managed-backup-maintenance"
+    plain = run_dev(root, command, "--state", "selected", environment=environment)
+    assert plain.returncode == 0, plain.stderr
+    assert not maintenance.exists()
+
+    assert peer.read_bytes() == original_peer
+    assert not (peer.parent / "local-text.sqlite3").exists()
 
 
 def test_status_without_selection_reports_state_for_current_checkout(tmp_path: Path) -> None:
@@ -1618,8 +1641,9 @@ def test_activate_swaps_the_raycast_port_and_repoints_installed_aliases(
     )
     monkeypatch.setattr(module, "verify_repository", lambda: None)
     monkeypatch.setattr(
-        module, "restart", lambda state, **_arguments: restarted.append(state)
+        module, "install_service", lambda state: restarted.append(state)
     )
+    monkeypatch.setattr(module, "verify_service", lambda state: None)
     raycast_directory = tmp_path / "raycast-commands"
     raycast_directory.mkdir()
     old_checkout = tmp_path / "old-checkout" / "raycast"
@@ -1669,6 +1693,302 @@ def test_activate_rejects_alias_conflicts_before_changing_state(tmp_path: Path) 
 
     assert module.load_state(state_root, "selected").port == selected_port
     assert conflict.read_text() == "unrelated command\n"
+
+
+@pytest.mark.parametrize("interactive, registered", [(False, False), (True, False), (True, True)])
+def test_activate_setup_refusal_preserves_active_state(
+    tmp_path: Path, monkeypatch, interactive, registered
+):
+    root = tmp_path / "states with spaces"
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    module = load_dev_module("sayloom_dev_setup_consent")
+    development_state = sys.modules[module.state_configuration.__module__]
+    monkeypatch.setattr(
+        development_state, "DEFAULT_CONFIG_ROOT", home / ".config/local-text/development"
+    )
+    peer = write_foreign_state(
+        root, name="active", repository=tmp_path / "peer", port=7523
+    )
+    original = peer.read_bytes()
+    monkeypatch.setattr(module, "verify_repository", lambda: None)
+    monkeypatch.setattr(module, "service_is_loaded", lambda state: True)
+    monkeypatch.setattr(module.sys.stdin, "isatty", lambda: interactive)
+
+    def decline_setup(prompt):
+        assert not registered, "a partial installation must not offer first-time setup"
+        return "n"
+
+    run = module.subprocess.run
+
+    def fake_launchctl(arguments, **keywords):
+        if arguments == [
+            "launchctl", "print", f"gui/{os.getuid()}/{module.MAINTENANCE_LABEL}"
+        ]:
+            return subprocess.CompletedProcess(arguments, 0 if registered else 1, "", "")
+        assert "install-agent" not in arguments, "refused setup must not invoke the installer"
+        return run(arguments, **keywords)
+
+    monkeypatch.setattr("builtins.input", decline_setup)
+    monkeypatch.setattr(module.subprocess, "run", fake_launchctl)
+    monkeypatch.setattr(module, "stop_service", lambda state: pytest.fail("must not stop"))
+    raycast = tmp_path / "raycast"
+    raycast.mkdir()
+    with pytest.raises(SystemExit) as refused:
+        module.activate(root, None, raycast_directory=raycast)
+    expected = "explicit repair" if registered else (
+        "declined" if interactive else "interactive terminal"
+    )
+    assert expected in str(refused.value)
+    assert peer.read_bytes() == original
+    assert list(root.iterdir()) == [peer.parent]
+    assert not (home / "Library/LaunchAgents").exists()
+    assert not (home / ".local/share/local-text").exists()
+    assert not list(raycast.iterdir())
+
+
+@pytest.fixture
+def activation_environment(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    module = load_dev_module("sayloom_activation_workflow")
+    development_state = sys.modules[module.state_configuration.__module__]
+    monkeypatch.setattr(
+        development_state, "DEFAULT_CONFIG_ROOT", home / ".config/local-text/development"
+    )
+    prepare_maintenance(tmp_path / "unrelated/local-text.sqlite3", home)
+    root = tmp_path / "states with spaces"
+    peer_checkout = tmp_path / "peer-checkout"
+    peer_checkout.mkdir()
+    peer = write_foreign_state(root, name="active", repository=peer_checkout, port=7523)
+    running = {"active"}
+
+    def stop(state):
+        was_running = state.name in running
+        running.discard(state.name)
+        return was_running
+
+    monkeypatch.setattr(module, "verify_repository", lambda: None)
+    monkeypatch.setattr(module, "service_is_loaded", lambda state: state.name in running)
+    monkeypatch.setattr(module, "stop_service", stop)
+    monkeypatch.setattr(module, "install_service", lambda state: running.add(state.name))
+    monkeypatch.setattr(module, "verify_service", lambda state: None)
+    monkeypatch.setattr(module, "port_is_available", lambda port: True)
+    monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
+    raycast = tmp_path / "raycast"
+    raycast.mkdir()
+    activate = module.activate
+    monkeypatch.setattr(
+        module, "activate", lambda root, state: activate(root, state, raycast_directory=raycast)
+    )
+    return module, root, peer, running
+
+
+def test_activate_infers_fresh_state_and_reuses_it_with_preserved_data(
+    activation_environment, capsys
+):
+    module, root, peer, running = activation_environment
+    arguments = module.parser().parse_args(["--state-root", str(root), "activate"])
+    assert module.command(arguments) == 0
+    state = module.state_for_current_checkout(root)
+    assert state.name == module.default_state_name()
+    assert state.port == 7523
+    assert running == {"active", state.name}
+    assert json.loads(peer.read_text())["port"] != 7523
+    database = Path(state.state_directory) / "local-text.sqlite3"
+    module.require_maintenance(database)
+    with sqlite3.connect(database) as connection:
+        connection.executescript(
+            "CREATE TABLE activation_preservation(value TEXT);"
+            "INSERT INTO activation_preservation VALUES ('synthetic retained record');"
+        )
+    assert module.command(arguments) == 0
+    assert module.state_for_current_checkout(root) == state
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT value FROM activation_preservation").fetchall() == [
+            ("synthetic retained record",)
+        ]
+    safety = SafetyStore.for_database(database)
+    with safety.operation() as operation:
+        snapshots = [item for item in operation.data["snapshots"] if item["state"] == "live"]
+        assert len(snapshots) == 1
+        assert snapshots[0]["retention_days"] == 30
+        backup = safety.root / snapshots[0]["members"][0]["path"]
+    with sqlite3.connect(backup) as connection:
+        assert connection.execute("SELECT value FROM activation_preservation").fetchall() == [
+            ("synthetic retained record",)
+        ]
+    assert "http://127.0.0.1:7523" in capsys.readouterr().out
+
+
+def test_remove_then_activate_replaces_only_selected_backup_registration(activation_environment):
+    module, root, peer, running = activation_environment
+    activate = module.parser().parse_args(["--state-root", str(root), "activate"])
+    assert module.command(activate) == 0
+    state = module.state_for_current_checkout(root)
+    database = Path(state.state_directory) / "local-text.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE removed_state_data(value INTEGER)")
+    registry = module.maintenance_root() / "registry.json"
+    original = json.loads(registry.read_text())
+    selected = next(item for item in original["states"] if item["database"] == str(database))
+    retained = [item for item in original["states"] if item != selected]
+    unrelated = Path(retained[0]["root"]) / "safety.json"
+    peer_before = peer.read_bytes()
+    preserved = {
+        path: path.read_bytes()
+        for path in [unrelated, *module.maintenance_root().glob("*.py"),
+                     *Path.home().glob("Library/LaunchAgents/*.plist")]
+    }
+
+    remove = module.parser().parse_args(["--state-root", str(root), "remove", "--yes"])
+    assert module.command(remove) == 0
+    assert not Path(state.state_directory).exists()
+    assert running == {"active"}
+    assert json.loads(registry.read_text()) == {"version": 1, "states": retained}
+    assert {path: path.read_bytes() for path in preserved} == preserved
+    assert peer.read_bytes() == peer_before
+
+    assert module.command(activate) == 0
+    assert module.state_for_current_checkout(root) == state
+    module.require_maintenance(database)
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE name = 'removed_state_data'"
+        ).fetchall() == []
+    current = json.loads(registry.read_text())["states"]
+    enrolled = next(item for item in current if item["database"] == str(database))
+    assert enrolled["lineage_id"] != selected["lineage_id"]
+    assert [item for item in current if item != enrolled] == retained
+    assert {path: path.read_bytes() for path in preserved} == preserved
+
+
+@pytest.mark.parametrize("failure", ["busy", "deletion"])
+def test_failed_remove_preserves_backup_registration(activation_environment, monkeypatch, failure):
+    module, root, peer, running = activation_environment
+    state = module.create_state(root, "selected", unused_port())
+    prepare_maintenance(Path(state.state_directory) / "local-text.sqlite3", Path.home())
+    registry = module.maintenance_root() / "registry.json"
+    original = registry.read_bytes()
+    with (registry.parent / "registry.lock").open("a") as lock:
+        if failure == "busy":
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            def refuse_deletion(directory):
+                raise OSError("synthetic deletion failure")
+            monkeypatch.setattr(module.shutil, "rmtree", refuse_deletion)
+        with pytest.raises((OSError, module.SafetyError, SystemExit)):
+            module.remove_state(root, state, confirmed=True)
+    assert (Path(state.state_directory) / "state.json").is_file()
+    assert registry.read_bytes() == original
+    assert running == {"active"}
+
+
+def test_activate_first_installation_requires_consent_once(activation_environment, monkeypatch):
+    module, root, peer, running = activation_environment
+    maintenance = module.maintenance_root()
+    for name in ("maintenance.py", "managed_backups.py", "correction_deletion.py"):
+        (maintenance / name).unlink()
+    plist = Path.home() / "Library/LaunchAgents" / f"{module.MAINTENANCE_LABEL}.plist"
+    plist.unlink()
+    # Exercise the real installer and pinned controller with launchd replaced at the OS boundary.
+    launchctl = Path.home() / "fixture-bin/launchctl"
+    launchctl.write_text(
+        f"#!{sys.executable}\n"
+        "import plistlib, sys\nfrom pathlib import Path\n"
+        f"plist = Path({str(plist)!r})\n"
+        "if sys.argv[1] == 'bootstrap':\n"
+        "    assert sys.argv[3] == str(plist)\n"
+        "elif sys.argv[1] == 'print':\n"
+        "    print('arguments = {')\n"
+        "    print(*plistlib.loads(plist.read_bytes())['ProgramArguments'], sep=chr(10))\n"
+        "    print('}')\n"
+        "else: sys.exit(2)\n"
+    )
+    prompts = []
+    monkeypatch.setattr(module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or "y")
+    arguments = module.parser().parse_args(["--state-root", str(root), "activate"])
+    assert module.command(arguments) == 0
+    assert len(prompts) == 1
+    assert plist.exists()
+    original = {path.name: path.read_bytes() for path in maintenance.glob("*.py")}
+    assert module.command(arguments) == 0
+    assert len(prompts) == 1
+    assert {path.name: path.read_bytes() for path in maintenance.glob("*.py")} == original
+    assert running == {"active", module.state_for_current_checkout(root).name}
+
+
+def test_activate_upgrades_supported_schema_after_preserving_existing_database(
+    activation_environment
+):
+    from alembic import command
+
+    from local_text.admin import _alembic_config
+    from local_text.database import SCHEMA_REVISION
+
+    module, root, peer, running = activation_environment
+    state = module.create_state(root, "selected", unused_port())
+    database = Path(state.state_directory) / "local-text.sqlite3"
+    command.upgrade(_alembic_config(f"sqlite:///{database}"), "0008_personal_corrections_v3")
+    with sqlite3.connect(database) as connection:
+        connection.executescript(
+            "CREATE TABLE activation_preservation(value INTEGER);"
+            "INSERT INTO activation_preservation VALUES (37);"
+        )
+    assert module.command(
+        module.parser().parse_args(["--state-root", str(root), "activate"])
+    ) == 0
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
+            SCHEMA_REVISION,
+        )
+        assert connection.execute("SELECT value FROM activation_preservation").fetchall() == [(37,)]
+    safety = SafetyStore.for_database(database)
+    with safety.operation() as operation:
+        snapshot = operation.data["snapshots"][0]
+        assert snapshot["schema_revision"] == "0008_personal_corrections_v3"
+        backup = safety.root / snapshot["members"][0]["path"]
+    with sqlite3.connect(backup) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
+            "0008_personal_corrections_v3",
+        )
+        assert connection.execute("SELECT value FROM activation_preservation").fetchall() == [(37,)]
+
+
+@pytest.mark.parametrize("failure", ["controller", "schema", "maintenance", "migration"])
+def test_activate_preparation_failure_does_not_displace_active_state(
+    activation_environment, monkeypatch, failure
+):
+    module, root, peer, running = activation_environment
+    state = module.create_state(root, "selected", unused_port())
+    original_peer = peer.read_bytes()
+    original_state = (Path(state.state_directory) / "state.json").read_bytes()
+    if failure == "controller":
+        controller = module.maintenance_root() / "maintenance.py"
+        controller.write_text("raise SystemExit(2)\n")
+        original_controller = controller.read_bytes()
+    elif failure == "schema":
+        database = Path(state.state_directory) / "local-text.sqlite3"
+        with sqlite3.connect(database) as connection:
+            connection.execute("CREATE TABLE unversioned(value TEXT)")
+    elif failure == "maintenance":
+        with SafetyStore.for_database(
+            Path(state.state_directory) / "local-text.sqlite3"
+        ).operation(create=True) as safety:
+            safety.prepare(entry_ids=[str(uuid4())], generation_floor=1)
+    else:
+        def fail_migration(state):
+            raise module.SafetyError("synthetic migration failure")
+        monkeypatch.setattr(module, "initialize", fail_migration)
+    arguments = module.parser().parse_args(["--state-root", str(root), "activate"])
+    with pytest.raises((SystemExit, subprocess.CalledProcessError, module.SafetyError)):
+        module.command(arguments)
+    assert running == {"active"}
+    assert peer.read_bytes() == original_peer
+    assert (Path(state.state_directory) / "state.json").read_bytes() == original_state
+    if failure == "controller":
+        assert controller.read_bytes() == original_controller
 
 
 def test_help_lists_checkout_service_database_and_cleanup_commands() -> None:

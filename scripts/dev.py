@@ -52,11 +52,17 @@ from raycast_aliases import DEFAULT_DIRECTORY as RAYCAST_DIRECTORY
 from raycast_aliases import AliasPlan, apply_plan, plan_install
 
 from local_text.managed_backups import (
+    MAINTENANCE_LABEL,
     SafetyError,
     SafetyStore,
+    maintenance_root,
+    private_path,
+    read_json,
     require_maintenance,
+    require_maintenance_agent,
     retention_days,
     utc_now,
+    write_json,
 )
 
 
@@ -211,7 +217,7 @@ def default_state_name() -> str:
     return f"{normalized[:39].rstrip('-')}-{digest}"
 
 
-def create_state(root: Path, name: str | None = None, port: int | None = None) -> State:
+def plan_state(root: Path, name: str | None = None, port: int | None = None) -> State:
     matches = states_for_current_checkout(root)
     if matches:
         names = ", ".join(state.name for state in matches)
@@ -239,16 +245,20 @@ def create_state(root: Path, name: str | None = None, port: int | None = None) -
         if not port_is_available(port):
             fail(f"development port {port} is occupied by an unregistered process")
 
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(root, 0o700)
-    directory.mkdir(mode=0o700)
-    state = State(
+    return State(
         name=name,
         repository_root=str(repository_root().resolve()),
         state_directory=str(directory),
         label=state_label(name),
         port=port,
     )
+
+
+def create_state(root: Path, name: str | None = None, port: int | None = None) -> State:
+    state = plan_state(root, name, port)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    Path(state.state_directory).mkdir(mode=0o700)
     write_state(state)
     return state
 
@@ -772,6 +782,13 @@ def restart(state: State, *, run_checks: bool = True) -> None:
     if run_checks:
         verify_repository()
         verify_schema(state)
+    prepare_database(state)
+    install_service(state)
+    verify_service(state)
+
+
+def prepare_database(state: State) -> None:
+    """Stop only the selected service, preserve its database, then initialize it."""
     database_path = Path(state.state_directory) / "local-text.sqlite3"
     days = retention_days(state_configuration(state), utc_now())
     with SafetyStore.for_database(database_path).operation(create=True) as safety:
@@ -798,8 +815,6 @@ def restart(state: State, *, run_checks: bool = True) -> None:
             backup_path = safety.capture_database(database_path, days=days)
             print(f"Backed up selected state to {backup_path}")
         initialize(state)
-    install_service(state)
-    verify_service(state)
 
 
 def restore(state: State, backup: Path, *, confirmed: bool) -> None:
@@ -839,7 +854,53 @@ def restore(state: State, backup: Path, *, confirmed: bool) -> None:
     verify_service(state)
 
 
-def activate(root: Path, state: State, *, raycast_directory: Path = RAYCAST_DIRECTORY) -> None:
+def activation_maintenance_agent(days: int) -> list[str]:
+    """Obtain a compatible pinned controller, with consent for first installation only."""
+    root = maintenance_root()
+    plist = Path.home() / "Library/LaunchAgents" / f"{MAINTENANCE_LABEL}.plist"
+    if not plist.exists() and not plist.is_symlink():
+        if any((root / name).exists() or (root / name).is_symlink() for name in (
+            "maintenance.py", "managed_backups.py", "correction_deletion.py",
+        )):
+            fail("Existing maintenance installation requires explicit repair; no files replaced.")
+        loaded = subprocess.run(
+            ["launchctl", "print", f"gui/{os.getuid()}/{MAINTENANCE_LABEL}"],
+            capture_output=True, timeout=10, check=False,
+        )
+        if loaded.returncode == 0:
+            fail("Existing maintenance installation requires explicit repair; no files replaced.")
+        print(
+            "First-time backup setup: install an hourly background task for registered states. "
+            f"This state's new managed backups expire after {days} days; existing deadlines stay "
+            "unchanged. Expiry removes managed backup content, not live state data."
+        )
+        if not sys.stdin.isatty():
+            fail("Run scripts/dev.py activate in an interactive terminal to approve backup setup.")
+        if input("Install backup maintenance and continue? [y/N] ").strip().lower() != "y":
+            fail("Backup setup declined; activation unchanged.")
+        subprocess.run(
+            [sys.executable, str(repository_root() / "scripts/managed-backup-maintenance.py"),
+             "install-agent"],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+    try:
+        arguments = require_maintenance_agent()
+        controller = arguments[:-1]
+        result = subprocess.run(
+            [*controller, "capabilities"], capture_output=True, text=True, check=False,
+        )
+        if result.returncode or json.loads(result.stdout) != {"selected_state_maintenance": 1}:
+            raise SafetyError("incompatible maintenance controller")
+    except (SafetyError, OSError, ValueError, KeyError, TypeError):
+        fail("Backup maintenance requires explicit repair or upgrade; no installation replaced.")
+    return controller
+
+
+def activate(
+    root: Path, state: State | None, *, raycast_directory: Path = RAYCAST_DIRECTORY
+) -> None:
+    new_state = state is None
+    state = state or plan_state(root)
     try:
         alias_plan = plan_install(
             raycast_directory,
@@ -850,21 +911,39 @@ def activate(root: Path, state: State, *, raycast_directory: Path = RAYCAST_DIRE
     except ValueError as error:
         fail(str(error))
     preflight(state)
-    require_maintenance(Path(state.state_directory) / "local-text.sqlite3")
     verify_repository()
     verify_schema(state)
+    require_owned_plist(state)
+    service_is_loaded(state)
     previous_owners = [
         candidate
         for candidate in states_on_port(root, DEVELOPMENT_PORT)
         if candidate.name != state.name
     ]
+    for owner in previous_owners:
+        require_owned_plist(owner)
+        service_is_loaded(owner)
+    if state.port != DEVELOPMENT_PORT and not previous_owners and not port_is_available(
+        DEVELOPMENT_PORT
+    ):
+        fail("Raycast port is occupied by an unregistered process; activation unchanged")
+    controller = activation_maintenance_agent(retention_days(state_configuration(state), utc_now()))
+    if new_state:
+        state = create_state(root, state.name, state.port)
+    database = Path(state.state_directory) / "local-text.sqlite3"
+    for operation in ("register", "run"):
+        subprocess.run(
+            [*controller, operation, "--database", str(database)],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+    require_maintenance(database)
+    prepare_database(state)
+    require_maintenance(database)
     if state.port == DEVELOPMENT_PORT and not previous_owners:
-        if service_is_loaded(state):
-            repoint_raycast_aliases(alias_plan)
-            print(f"State {state.name!r} already owns the Raycast port {DEVELOPMENT_PORT}")
-            return
-        restart(state, run_checks=False)
+        install_service(state)
+        verify_service(state)
         repoint_raycast_aliases(alias_plan)
+        print(f"Activated state {state.name!r}: http://127.0.0.1:{DEVELOPMENT_PORT}")
         return
 
     affected = [state, *previous_owners]
@@ -896,12 +975,14 @@ def activate(root: Path, state: State, *, raycast_directory: Path = RAYCAST_DIRE
     write_state(state)
     print(f"Activated state {state.name!r} on Raycast port {DEVELOPMENT_PORT}")
 
-    restart(state, run_checks=False)
+    install_service(state)
+    verify_service(state)
     for owner in updated_owners:
         if owner.name in loaded_names and Path(owner.repository_root).is_dir():
             install_service(owner)
             verify_service(owner)
     repoint_raycast_aliases(alias_plan)
+    print(f"http://127.0.0.1:{DEVELOPMENT_PORT}")
 
 
 def repoint_raycast_aliases(plan: AliasPlan) -> None:
@@ -918,19 +999,50 @@ def remove_state(root: Path, state: State, *, confirmed: bool) -> None:
         if answer.lower() not in {"y", "yes"}:
             print("State preserved")
             return
-    stop_service(state)
-    plist_path(state).unlink(missing_ok=True)
-    legacy = legacy_configuration_path(state)
-    legacy.unlink(missing_ok=True)
-    for directory in legacy.parents:
-        if directory == legacy.parents[3]:
-            break
-        try:
-            directory.rmdir()
-        except OSError:
-            break
-    directory = state_path(root, state.name)
-    shutil.rmtree(directory)
+    registry = maintenance_root() / "registry.json"
+    updated_registry = None
+    with ExitStack() as stack:
+        if registry.exists() or registry.is_symlink():
+            private_path(registry.parent, directory=True)
+            lock = registry.parent / "registry.lock"
+            descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            stack.callback(os.close, descriptor)
+            private_path(lock)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fail("backup maintenance is busy; state preserved; retry removal")
+            value = read_json(registry)
+            if (
+                set(value) != {"version", "states"} or value["version"] != 1
+                or not isinstance(value["states"], list)
+                or any(not isinstance(item, dict) or set(item) != {"root", "database", "lineage_id"}
+                       for item in value["states"])
+            ):
+                raise SafetyError("invalid maintenance registry; state preserved")
+            database = Path(state.state_directory) / "local-text.sqlite3"
+            safety_root = str(SafetyStore.for_database(database).root)
+            if any((item["database"] == str(database)) != (item["root"] == safety_root)
+                   for item in value["states"]):
+                raise SafetyError("selected maintenance registration requires reconciliation")
+            remaining = [item for item in value["states"] if item["database"] != str(database)]
+            if remaining != value["states"]:
+                updated_registry = {**value, "states": remaining}
+        stop_service(state)
+        plist_path(state).unlink(missing_ok=True)
+        legacy = legacy_configuration_path(state)
+        legacy.unlink(missing_ok=True)
+        for directory in legacy.parents:
+            if directory == legacy.parents[3]:
+                break
+            try:
+                directory.rmdir()
+            except OSError:
+                break
+        directory = state_path(root, state.name)
+        shutil.rmtree(directory)
+        if updated_registry is not None:
+            write_json(registry, updated_registry)
     print(f"Removed state {state.name!r}")
 
 
@@ -1239,6 +1351,14 @@ def command(arguments: argparse.Namespace) -> int:
             remove_state(root, state, confirmed=arguments.yes)
         return 0
 
+    if operation == "activate":
+        state = (
+            resolve_state(root, arguments.state) if arguments.state
+            else state_for_current_checkout(root)
+        )
+        activate(root, state)
+        return 0
+
     state = resolve_state(root, getattr(arguments, "state", None))
     if operation == "restart":
         print_state(state)
@@ -1246,9 +1366,6 @@ def command(arguments: argparse.Namespace) -> int:
         return 0
     if operation == "restore":
         restore(state, arguments.backup.expanduser().absolute(), confirmed=arguments.yes)
-        return 0
-    if operation == "activate":
-        activate(root, state)
         return 0
     if operation == "logs":
         if arguments.provider_traffic:
@@ -1276,7 +1393,7 @@ def parser() -> argparse.ArgumentParser:
   scripts/dev.py preflight       check configuration before costly restart verification
   scripts/dev.py init            create its state, then migrate and seed
   scripts/dev.py restart         verify, back up, initialize, and restart
-  scripts/dev.py activate        move this checkout to Raycast port 7523
+  scripts/dev.py activate        prepare this checkout and activate it for Raycast
   scripts/dev.py logs            show the last 100 lines from each service stream
   scripts/dev.py logs -f         continue showing output appended to either stream
   scripts/dev.py logs --provider-traffic
@@ -1342,7 +1459,10 @@ list --prune permanently deletes eligible worktrees and associated state databas
     restore_parser.add_argument("--yes", action="store_true")
 
     activate_parser = subparsers.add_parser(
-        "activate", help=f"move this checkout to Raycast port {DEVELOPMENT_PORT}"
+        "activate", help="create or prepare this checkout's state and activate it for Raycast",
+        description="Infer this checkout's state, prepare its database and automatic backup "
+        "expiry, then activate it for Raycast. First-time background maintenance installation "
+        "requires interactive confirmation. Existing installations are never silently replaced.",
     )
     activate_parser.add_argument("--state", help=argparse.SUPPRESS)
 

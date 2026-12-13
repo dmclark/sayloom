@@ -717,13 +717,20 @@ class SafetyOperation:
         sync_directory(self.store.root)
 
 
-def run_maintenance(registry: Path, *, clock: Callable[[], datetime] = utc_now) -> dict:
+def run_maintenance(
+    registry: Path, *, database: Path | None = None, clock: Callable[[], datetime] = utc_now
+) -> dict:
     """Operate only explicitly registered safety roots; never launch an app."""
     values = read_json(registry)
     if set(values) != {"version", "states"} or values["version"] != 1:
         raise SafetyError("invalid maintenance registry")
+    states = values["states"]
+    if database is not None:
+        states = [state for state in states if state.get("database") == str(database.absolute())]
+        if len(states) != 1:
+            raise SafetyError("selected state requires exact maintenance registration")
     removed, failed = 0, []
-    for state in values["states"]:
+    for state in states:
         if set(state) != {"root", "database", "lineage_id"}:
             raise SafetyError("invalid maintenance state registration")
         lineage = uuid_value(state["lineage_id"])
@@ -752,7 +759,7 @@ def run_maintenance(registry: Path, *, clock: Callable[[], datetime] = utc_now) 
                 })
             except (OSError, SafetyError):
                 pass
-    result = {"removed": removed, "failed_state_ids": failed, "states": len(values["states"])}
+    result = {"removed": removed, "failed_state_ids": failed, "states": len(states)}
     if failed:
         raise SafetyError(
             f"managed maintenance failed for {len(failed)} states: {','.join(failed)}"
@@ -806,6 +813,15 @@ def require_maintenance(
             or not timedelta(0) <= clock() - observed <= timedelta(seconds=3600)
         ):
             raise SafetyError("managed maintenance is unhealthy or overdue")
+    require_maintenance_agent(root=root, probe=probe)
+
+
+def require_maintenance_agent(
+    *, root: Path | None = None, probe: Callable[[list[str]], bool] = agent_loaded
+) -> list[str]:
+    """Validate the pinned, loaded hourly agent without touching a state's journal."""
+    root = root or maintenance_root()
+    private_path(root, directory=True)
     plist = Path.home() / "Library/LaunchAgents" / f"{MAINTENANCE_LABEL}.plist"
     private_path(plist)
     private_path(root / "maintenance.py")
@@ -820,3 +836,4 @@ def require_maintenance(
         or not probe(arguments)
     ):
         raise SafetyError("managed maintenance agent is uninstalled or unhealthy")
+    return arguments

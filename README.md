@@ -29,27 +29,32 @@ Requirements: macOS, Python 3.12+, and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync --locked
-scripts/dev.py \
-  --state-root "$HOME/Library/Application Support/local-text/dev-states" \
-  list --prune  # optional, permanently delete entries marked yes without prompting
-scripts/dev.py migrate-state-root  # once for states in macOS Application Support
-scripts/dev.py init
+scripts/dev.py activate
 scripts/dev.py
 ```
 
 Every checkout has one named external state. Commands infer it from the current
-checkout, so routine use requires no `--state` argument. `init` creates a missing
-state, names it from the sanitized Git branch, allocates an available loopback
-port, then explicitly migrates and seeds its database. `create [NAME]` remains
-available when an uninitialized state, custom name, or `--port` is required.
-No command falls back to shared operating data.
+checkout, so routine use requires no name, path, port or `--state` argument.
+`activate` creates a missing state, names it from the sanitized Git branch, reuses
+shared development configuration with optional state overrides, and prepares its
+isolated database before making it the Raycast development instance. Existing
+databases receive a managed backup before migration/seeding. No command falls back
+to shared operating data. `init` remains available for database preparation without
+activation or backup enrollment; `create [NAME]` supports an uninitialized state,
+custom name or `--port`.
+
+Activation automatically enrolls only this state in managed-backup expiry, using
+the existing 30-day default or configured override, and runs selected-state
+maintenance immediately. First-time installation of the hourly background task
+requires one interactive confirmation. An incompatible, partial or unhealthy
+installation requires explicit repair; activation never silently replaces it.
+Normal application startup still never migrates, seeds or installs maintenance.
 
 Development states now live under
 `${XDG_DATA_HOME:-~/.local/share}/local-text/dev-states/`. The explicit
 `migrate-state-root` command moves every registration from the former
-`~/Library/Application Support/local-text/dev-states/` root. You may run the
-legacy-root `list --prune` command shown above first to remove eligible
-archived states; migration never invokes pruning. After validating all source
+`~/Library/Application Support/local-text/dev-states/` root; activation does not
+move legacy states. Migration never invokes pruning. After validating all source
 and destination registrations, migration stops only the registered development
 services it will move and verifies that they are stopped. It copies all states
 into a hidden staging directory, verifies each manifest and every filesystem entry, then
@@ -61,7 +66,7 @@ Rerunning after success reports that the destination is already in use;
 rerunning after an interruption resumes from verified matching data. A
 same-named destination with different registration or data is rejected and is
 never overwritten. This command does not run database-schema migrations; those
-remain explicit `db` operations.
+belong to explicit initialization, restart, activation or `db` operations.
 
 Running `scripts/dev.py` without a command reports the current checkout's state,
 configuration, schema, service, and port. `restart` verifies the repository,
@@ -97,10 +102,13 @@ profile. After the development service has been restarted once onto code
 containing this feature, starting or stopping a diagnostic session requires no
 further restart.
 
-Raycast continues to use `127.0.0.1:7523`. Run `scripts/dev.py activate` to move
-the current checkout to that port and atomically repoint each installed managed
+Raycast continues to use `127.0.0.1:7523`. After preparation, `scripts/dev.py activate`
+moves the current checkout to that port and atomically repoints each installed managed
 Raycast alias to that checkout; the previous owner moves to the current
-state's old port. Alias conflicts are rejected before state changes. Production
+state's old port. Preparation failures leave a different active state's service,
+port and aliases unchanged. A newly created state or recovery capture may remain
+for retry; the final service handover is not a transactional rollback mechanism.
+Alias conflicts are rejected before state changes. Production
 remains separate on reserved port 7532. Use
 `scripts/dev.py list` to inspect every registration and its Prune eligibility,
 including the reason for each no. `remove` deletes the current checkout's
@@ -309,11 +317,13 @@ plists from another state root are not replaced or removed, even when unloaded.
 
 Restart preserves development records; it never resets data. To deliberately
 replace a disposable state, select it with `scripts/dev.py remove --state NAME`
-and confirm removal, then `scripts/dev.py create NAME`. Removal deletes that
-selected state's database, backups, logs, registration and state-local
-configuration; recreation follows the normal creation/inheritance rules, not a
-guaranteed empty Personal Corrections profile. Other states and shared
-configuration are not cleared. There is no data-only reset command; retaining
+and confirm removal, then run `scripts/dev.py activate` to create and activate a
+fresh inferred state. Use `scripts/dev.py create NAME` to retain a custom name.
+Removal deletes that selected state's database, backups, logs, development and
+backup-maintenance registrations, and state-local configuration; recreation follows
+the normal creation/inheritance rules, not a guaranteed empty Personal Corrections
+profile. Other states, shared configuration and the shared hourly maintenance task
+are not cleared. There is no data-only reset command; retaining
 state-local configuration while clearing data would require a separate design.
 
 ### One-time configuration import

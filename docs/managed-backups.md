@@ -49,7 +49,7 @@ ordinary failure remove them and SQLite sidecars. A killed controller leaves exa
 catalogued members for maintenance to remove at its next opportunity, even before the
 source deadline. Removal failure remains a failure, never successful expiry.
 
-## Maintenance requires explicit state registration
+## Activation enrolls one development state
 
 The per-user maintenance root is
 `~/.local/share/local-text/managed-backup-maintenance/`. It contains private
@@ -77,7 +77,29 @@ Registration creates the private safety journal/registry; it does not establish 
 successful maintenance status. Installing bootstraps the agent and can immediately
 run maintenance. It refuses an existing plist; replacement of a pinned installation
 requires separate reviewed operational handling, not overwriting it from another
-checkout. Register additional states only with their own explicit approval.
+checkout. Registration outside the development activation workflow still requires
+approval for the selected state.
+
+For development, `scripts/dev.py activate` creates or reuses this checkout's state,
+enrolls exactly its database and runs selected-state maintenance immediately before
+database preparation and the Raycast handover. No manual registration command or
+hourly wait is needed. New managed backups use the existing 30-day default or
+configured override; enrollment does not reset existing snapshot deadlines or adopt
+unknown legacy copies. Plain `init`/`initialize` only prepares the database.
+
+Confirmed development-state removal also retires that state's exact maintenance
+registration after deleting its data, under the shared registry lock. A busy registry
+refuses removal before service or data changes. Other registrations and the shared
+hourly task remain installed; a later `activate` enrolls the recreated state afresh.
+
+First-time installation requires an interactive confirmation explaining the hourly
+task and backup expiry. Installation can immediately run maintenance for all already
+registered states. Declining or running noninteractively leaves activation unchanged.
+Existing installations must pass the loaded-agent checks and advertise selected-state
+maintenance support through the pinned controller's read-only `capabilities` command.
+Older, partial or unhealthy installations require explicit repair or upgrade; activation
+never overwrites them. Preparation failure preserves a different active instance's
+service, port and aliases, but may leave selected-state preparation for retry.
 
 The installed controller can then run maintenance explicitly, using the host Python
 recorded in the agent's `ProgramArguments`:
@@ -86,8 +108,10 @@ recorded in the agent's `ProgramArguments`:
 /absolute/host/python "$HOME/.local/share/local-text/managed-backup-maintenance/maintenance.py" run
 ```
 
-An explicit run covers **every registered state**, not just the most recently added
-one. Review registry scope before authorizing it. It can remove expired snapshots,
+An explicit run without `--database` covers **every registered state**, not just the
+most recently added one. `run --database "/absolute/selected.sqlite3"` requires an
+exact registration and maintains only that state; activation uses this form. Review
+the selected scope before authorizing manual runs. Maintenance can remove expired snapshots,
 interrupted staging and sidecars, and compact text-free journal metadata. Do not use
 `run` as a harmless status command. These examples are procedures, not permission to
 execute them against operating data.

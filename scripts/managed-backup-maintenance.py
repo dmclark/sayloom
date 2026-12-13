@@ -36,11 +36,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=maintenance_root())
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("run")
+    commands.add_parser("capabilities")
+    run = commands.add_parser("run")
+    run.add_argument("--database", type=Path, help="maintain only this exactly registered database")
     registration = commands.add_parser("register")
     registration.add_argument("--database", type=Path, required=True)
     commands.add_parser("install-agent")
     arguments = parser.parse_args()
+    if arguments.command == "capabilities":
+        print(json.dumps({"selected_state_maintenance": 1}))
+        return 0
     root = arguments.root.expanduser().absolute()
     try:
         if arguments.command != "run":
@@ -54,7 +59,10 @@ def main() -> int:
             registry = root / "registry.json"
             if arguments.command == "register":
                 database = arguments.database.expanduser().absolute()
-                private_path(database, restricted=False)
+                if database.exists() or database.is_symlink():
+                    private_path(database, restricted=False)
+                else:
+                    private_path(database.parent, directory=True)
                 store = SafetyStore.for_database(database)
                 with store.operation(create=True) as safety:
                     safety.reconcile_database(database)
@@ -72,7 +80,10 @@ def main() -> int:
                 write_json(registry, value)
                 print(json.dumps({"registered_state_id": state["lineage_id"]}))
             elif arguments.command == "run":
-                print(json.dumps(run_maintenance(registry)))
+                database = (
+                    arguments.database.expanduser().absolute() if arguments.database else None
+                )
+                print(json.dumps(run_maintenance(registry, database=database)))
             else:
                 # Pin the controller and stdlib module outside mutable checkouts.
                 source = Path(__file__).absolute()
