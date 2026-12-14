@@ -28,6 +28,7 @@ const assert=require('node:assert/strict');
     await page.goto(process.argv[1]);
     await page.waitForFunction(()=>
       document.querySelector('#outgoing-kind').dataset.state==='unchanged');
+    assert.equal(await page.getByRole('note',{name:/^Development /}).count(),1);
     const original='🧭 send umber parcel; umber parcel on fries day';
     await page.fill('#original-text',original);
     assert.equal(await page.inputValue('#prepared-text'),original);
