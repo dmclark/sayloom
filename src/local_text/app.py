@@ -598,7 +598,8 @@ def create_app(
                 badge_text = f"DEV · {state_name}"
                 badge_label = f"Development state {state_name}"
             development_badge = (
-                f'<span class="development-badge" aria-label="{badge_label}">{badge_text}</span>'
+                f'<span class="development-badge" role="note" '
+                f'aria-label="{badge_label}">{badge_text}</span>'
             )
         return (
             INDEX_TEMPLATE.replace("__PAGE_TITLE__", escape(runtime.page_title))

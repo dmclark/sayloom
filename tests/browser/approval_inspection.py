@@ -87,6 +87,10 @@ const assert = require('node:assert/strict');
       .evaluate(e=>e.nextElementSibling.textContent);
     assert.equal(original,fixture.original);
     assert.equal(await detail.locator('img,script,iframe').count(),0);
+    assert.equal(await page.getByRole('group',
+      {name:'Saved Personal corrections',exact:true}).count(),1);
+    assert.equal(await page.getByRole('group',
+      {name:'Selected approval detail',exact:true}).count(),1);
     assert((await detail.textContent()).includes('Saved entry revision'));
     assert((await detail.textContent()).includes('"revision": 8'));
     assert((await detail.textContent()).includes('"enabled": false'));
