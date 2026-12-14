@@ -34,7 +34,7 @@ from local_text.cleanup import (
     GeminiAdapter,
     OpenAIAdapter,
     OpenRouterAdapter,
-    PreparationMode,
+    PersonalizationStatus,
     SequentialCleanupProvider,
 )
 from local_text.config import Profile, Settings, load_settings
@@ -155,6 +155,12 @@ class CleanupRuntimeConfiguration:
                     "Routine cleanup does not retain Original, Prepared, or provider payloads."
                 ),
             }
+        if self.available:
+            disclosure["processing"] += (
+                " Enabled, matching saved correction phrases and their applicability restrictions "
+                "may accompany the current text as contextual evidence, including on fallback. "
+                "Retained Original, historical sentences and approval history are excluded."
+            )
         return {
             "status": self.status,
             "available": self.available,
@@ -292,10 +298,6 @@ class PromptCreateRequest(BaseModel):
         return value
 
 
-class PreparationDefaultRequest(BaseModel):
-    preparation_default: PreparationMode
-
-
 class PersonalCorrectionProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -342,22 +344,14 @@ def create_app(
     personal_corrections = PersonalCorrectionStore(database)
     adapter = target_adapter or TargetAdapter(runtime.resolved_raycast_directory, runtime.profile)
     configuration_error: str | None = None
-    preparation_default = PreparationMode.CONSERVATIVE
     if schema.ready:
         try:
-            preparation_default = prompts.preparation_default()
             prompts.active()
         except SeedStateError as exc:
             configuration_error = str(exc)
-    cleanup_enabled = preparation_default is not PreparationMode.OFF
-    default_correction_mode = (
-        CorrectionMode.SMART
-        if preparation_default is PreparationMode.SMART
-        else CorrectionMode.CONSERVATIVE
-    )
     state = OutgoingStateStore(
-        cleanup_enabled=cleanup_enabled,
-        correction_mode=default_correction_mode,
+        cleanup_enabled=True,
+        correction_mode=CorrectionMode.AUTOMATIC,
     )
     cleanup_configuration = _cleanup_runtime_configuration(runtime)
     disabled_cleanup = CleanupService(
@@ -621,7 +615,7 @@ def create_app(
             "display_name": runtime.display_name,
             "profile": runtime.profile,
             "development_state": runtime.development_state_name,
-            "preparation_default": prompts.preparation_default(),
+            "preparation_default": CorrectionMode.AUTOMATIC,
             "cleanup_available": cleanup_available,
             "cleanup_model": cleanup_configuration.routes[0][1]
             if cleanup_configuration.routes
@@ -631,12 +625,15 @@ def create_app(
         }
 
     @application.put("/api/preferences/preparation-default")
-    def update_preparation_default(
-        request: PreparationDefaultRequest,
-    ) -> dict[str, PreparationMode]:
+    def update_preparation_default() -> None:
         require_configuration()
-        prompts.set_preparation_default(request.preparation_default)
-        return {"preparation_default": request.preparation_default}
+        raise HTTPException(
+            status_code=410,
+            detail={
+                "code": "preparation_policy_fixed",
+                "message": "Preparation always uses the automatic policy; saved modes are retired.",
+            },
+        )
 
     def personal_correction_response(record) -> dict[str, object]:
         return asdict(record)
@@ -717,7 +714,8 @@ def create_app(
             personal_correction_failure(exc)
         except (SQLAlchemyError, ValueError) as exc:
             raise HTTPException(
-                503, detail={"code": "personal_correction_history_unavailable"},
+                503,
+                detail={"code": "personal_correction_history_unavailable"},
                 headers={"Cache-Control": "no-store"},
             ) from exc
 
@@ -965,7 +963,24 @@ def create_app(
                     "retry_action": "Reload prompt versions and retry cleanup.",
                 },
             ) from exc
-        result = await application.state.cleanup_service.clean(request, prompt.system_text)
+        personalization_status = PersonalizationStatus.NOT_USED
+        saved_mappings = ()
+        try:
+            saved_mappings = personal_corrections.relevant_mappings(request.original_text)
+            if saved_mappings is None:
+                personalization_status = PersonalizationStatus.OMITTED_LIMIT
+                saved_mappings = ()
+            elif saved_mappings:
+                personalization_status = PersonalizationStatus.SUPPLIED
+        except Exception:
+            # No exception text, profile content or identifiers may enter diagnostics.
+            personalization_status = PersonalizationStatus.UNAVAILABLE
+        result = await application.state.cleanup_service.clean(
+            request,
+            prompt.system_text,
+            saved_mappings=saved_mappings,
+        )
+        result.personalization_status = personalization_status
         return result
 
     @application.get("/api/prompts")
@@ -1011,14 +1026,9 @@ def create_app(
     @application.delete("/api/outgoing-state")
     def clear_outgoing_state() -> dict[str, object]:
         require_configuration()
-        saved_default = prompts.preparation_default()
         return state.clear(
-            cleanup_enabled=saved_default is not PreparationMode.OFF,
-            correction_mode=(
-                CorrectionMode.SMART
-                if saved_default is PreparationMode.SMART
-                else CorrectionMode.CONSERVATIVE
-            ),
+            cleanup_enabled=True,
+            correction_mode=CorrectionMode.AUTOMATIC,
         ).public()
 
     def target_or_404(target_id: str) -> TargetRecord:

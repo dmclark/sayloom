@@ -35,10 +35,12 @@ class OutgoingStateUpdate(BaseModel):
     outgoing_text: str = Field(max_length=100_000)
     outgoing_kind: OutgoingKind
     status: PublishedStatus
-    correction_mode: CorrectionMode = CorrectionMode.CONSERVATIVE
+    correction_mode: CorrectionMode = CorrectionMode.AUTOMATIC
 
     @model_validator(mode="after")
     def selected_text_is_current(self) -> "OutgoingStateUpdate":
+        self.cleanup_enabled = True
+        self.correction_mode = CorrectionMode.AUTOMATIC
         if not self.outgoing_text and self.outgoing_kind is not OutgoingKind.EMPTY:
             raise ValueError("empty outgoing text must use the empty kind")
         if self.outgoing_text and self.outgoing_kind is OutgoingKind.EMPTY:
@@ -64,7 +66,7 @@ class OutgoingState:
     outgoing_text: str = ""
     outgoing_kind: OutgoingKind = OutgoingKind.EMPTY
     status: PublishedStatus = PublishedStatus.UNCHANGED
-    correction_mode: CorrectionMode = CorrectionMode.CONSERVATIVE
+    correction_mode: CorrectionMode = CorrectionMode.AUTOMATIC
     revision: int = 0
 
     def public(self) -> dict[str, object]:
@@ -76,11 +78,11 @@ class OutgoingStateStore:
         self,
         *,
         cleanup_enabled: bool,
-        correction_mode: CorrectionMode = CorrectionMode.CONSERVATIVE,
+        correction_mode: CorrectionMode = CorrectionMode.AUTOMATIC,
     ) -> None:
         self._state = OutgoingState(
-            cleanup_enabled=cleanup_enabled,
-            correction_mode=correction_mode,
+            cleanup_enabled=True,
+            correction_mode=CorrectionMode.AUTOMATIC,
         )
         self._lock = Lock()
 
@@ -102,12 +104,8 @@ class OutgoingStateStore:
         with self._lock:
             self._state = replace(
                 OutgoingState(
-                    cleanup_enabled=(
-                        self._state.cleanup_enabled
-                        if cleanup_enabled is None
-                        else cleanup_enabled
-                    ),
-                    correction_mode=correction_mode or self._state.correction_mode,
+                    cleanup_enabled=True,
+                    correction_mode=CorrectionMode.AUTOMATIC,
                 ),
                 revision=self._state.revision + 1,
             )

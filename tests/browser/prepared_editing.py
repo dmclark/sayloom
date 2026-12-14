@@ -27,7 +27,7 @@ const assert=require('node:assert/strict');
     });
     await page.goto(process.argv[1]);
     await page.waitForFunction(()=>
-      document.querySelector('#outgoing-kind').dataset.state==='disabled');
+      document.querySelector('#outgoing-kind').dataset.state==='unchanged');
     const original='🧭 send umber parcel; umber parcel on fries day';
     await page.fill('#original-text',original);
     assert.equal(await page.inputValue('#prepared-text'),original);
@@ -208,7 +208,7 @@ const assert=require('node:assert/strict');
         prepared_span:{start:30,end:39,text:'fries day'},
         reason:'Synthetic intended-text hypothesis',alternatives:['Friday']}],
     }}));
-    await page.selectOption('#draft-preparation-mode','smart',{force:true});
+    await page.locator('#original-text').dispatchEvent('input');
     await page.locator('.prepared-finding-row').waitFor();
     await page.waitForFunction(()=>
       document.querySelectorAll('.prepared-correction-row').length===1);
@@ -239,7 +239,6 @@ const assert=require('node:assert/strict');
     await page.click('#check-corrections');
     assert(!await rows.first().locator('input[type=checkbox]').first().isChecked());
     await page.unroute('**/api/cleanup');
-    await page.selectOption('#draft-preparation-mode','off',{force:true});
 
     // Anchor choices revalidate and uncheck; a neighboring edit cannot become an anchor.
     await fresh('send the parcel on fries day');
@@ -343,7 +342,7 @@ const assert=require('node:assert/strict');
         else await route.fulfill({status:503,json:{detail:{private:'obsolete generation'}}});
         finished();
       });
-      await page.selectOption('#draft-preparation-mode','conservative',{force:true});
+      await page.locator('#original-text').dispatchEvent('input');
       if(retry){
         await page.waitForFunction(()=>
           document.querySelector('#outgoing-kind').dataset.state==='error');
@@ -357,7 +356,6 @@ const assert=require('node:assert/strict');
       assert(!(await page.locator('#smart-repair-note').textContent())
         .includes('obsolete generation'));
       await page.unroute('**/api/cleanup');
-      await page.selectOption('#draft-preparation-mode','off',{force:true});
     }
 
     // A sent approval never binds to a new passage, even identical Original.
@@ -467,7 +465,7 @@ const assert=require('node:assert/strict');
     });
     await page.goto(process.argv[1]);
     await page.waitForFunction(()=>
-      document.querySelector('#outgoing-kind').dataset.state==='disabled');
+      document.querySelector('#outgoing-kind').dataset.state==='unchanged');
     const rows=page.locator('.prepared-correction-row');
     async function splice(start,end,text){
       const before=await page.inputValue('#prepared-text');
@@ -505,7 +503,7 @@ ACCEPTED_TOUCH_CHECKS = r"""
         reason:'Synthetic recognition alternative',alternatives:['amber']}]
     }}));
     await page.fill('#original-text','umber parcel on fries day');
-    await page.selectOption('#draft-preparation-mode','smart',{force:true});
+    await page.locator('#original-text').dispatchEvent('input');
     await page.getByRole('button',{name:'Accept: amber',exact:true}).click();
     await page.waitForLoadState('networkidle');
     const accepted=candidates.at(-1);
@@ -555,6 +553,103 @@ ACCEPTED_TOUCH_CHECKS = r"""
 """
 
 REVIEW_CASES = (
+    (
+        "automatic policy diagnostics and settings",
+        (0, 0),
+        r"""
+    const original='Send teh synthetic parcel.';
+    let diagnostic='not_used';
+    await page.route('**/api/cleanup',route=>route.fulfill({json:{status:'prepared',
+      prepared_text:'Send the synthetic parcel.',correction_mode:'automatic',
+      preparation_contract_version:'preparation-v1',personalization_status:diagnostic,
+      provider:'synthetic',model:'synthetic',attempts:[],lexical_repairs:[{
+        id:'synthetic-spelling',operation:'replacement',queue_position:1,
+        context:'Synthetic spelling repair',inspection_reason:'Review generated wording',
+        original_span:{start:5,end:8,text:'teh'},prepared_span:{start:5,end:8,text:'the'}
+      }],findings_status:'complete',findings:[]}}));
+    await page.fill('#original-text',original);
+    await page.waitForFunction(()=>
+      document.querySelector('#outgoing-kind').dataset.state==='prepared');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),1);
+    assert(!await rows.first().locator('input[type=checkbox]').first().isChecked());
+    assert(await page.isDisabled('#save-corrections'));
+    assert.equal(await page.locator('#draft-preparation-mode,#run-smart-correction').count(),0);
+    if(process.argv[2])await page.screenshot({path:process.argv[2]+'/234-prepared.png'});
+    for(const state of ['unavailable','omitted_limit']){
+      diagnostic=state;
+      await page.locator('#original-text').dispatchEvent('input');
+      await page.waitForFunction(()=>
+        document.querySelector('#outgoing-kind').dataset.state==='prepared');
+      const note=page.locator('#cleanup-result-status');
+      assert(await note.isVisible());
+      assert((await note.textContent()).includes(state==='unavailable'
+        ?'Saved corrections unavailable':'more than 50 mappings matched'));
+      assert.equal(await page.inputValue('#prepared-text'),'Send the synthetic parcel.');
+      assert.equal(writes.length,0);
+    }
+    if(process.argv[2])await page.screenshot({path:process.argv[2]+'/234-omitted.png'});
+    await page.click('#nav-settings');await page.waitForLoadState('networkidle');
+    assert.equal(await page.locator('#default-preparation-mode').count(),0);
+    assert((await page.locator('.personal-corrections-settings').textContent())
+      .includes('they never command replacement'));
+    if(process.argv[2])await page.locator('#settings-manager')
+      .screenshot({path:process.argv[2]+'/234-settings.png'});
+    console.log(JSON.stringify({passed:true,
+      check:'unchecked automatic repair; omission diagnostics; no mode controls or writes'}));
+""",
+    ),
+    (
+        "profile changes retire pending preparation",
+        (1, 1),
+        r"""
+    await page.fill('#original-text','send umber parcel');
+    await splice(5,10,'amber');await rows.first().waitFor();await recognize(rows.first());
+    await page.click('#save-corrections');
+    await page.waitForFunction(()=>document.querySelector('#prepared-save-state')
+      .textContent.includes('unknown'));
+    await page.click('#retry-corrections');
+    await page.waitForFunction(()=>document.querySelector('#prepared-save-state')
+      .textContent.startsWith('Saved selected'));
+    // Ignore transport abort so the request sequence must independently reject the late result.
+    await page.evaluate(()=>{
+      const actual=window.fetch;
+      window.fetch=(url,options)=>actual(url,String(url).endsWith('/api/cleanup')
+        ?{...options,signal:undefined}:options);
+    });
+    for(const outcome of [200,503]){
+      let release,entered,finished;
+      const gate=new Promise(r=>release=r),waiting=new Promise(r=>entered=r);
+      const done=new Promise(r=>finished=r);
+      await page.route('**/api/cleanup',async route=>{
+        entered();await gate;
+        await route.fulfill({status:outcome,json:{status:'prepared',
+          prepared_text:'send amber parcel',correction_mode:'automatic',lexical_repairs:[{
+            id:'late',operation:'replacement',queue_position:1,
+            context:'Synthetic repair',inspection_reason:'Review generated wording',
+            original_span:{start:5,end:10,text:'umber'},
+            prepared_span:{start:5,end:10,text:'amber'}
+          }],findings_status:'complete',findings:[],provider:'synthetic',model:'synthetic'}});
+        finished();
+      });
+      await page.click('#clear-text');await page.fill('#original-text','send umber parcel');
+      await waiting;await page.click('#nav-settings');
+      await page.waitForLoadState('domcontentloaded');
+      await page.click('#personal-corrections-toggle');
+      await page.waitForFunction(()=>
+        !document.querySelector('#personal-corrections-toggle').disabled);
+      release();await done;await page.waitForLoadState('networkidle');
+      await page.click('#nav-workspace');
+      assert.equal(await page.inputValue('#prepared-text'),'send umber parcel');
+      assert.equal(await rows.count(),0);
+      assert(await page.isDisabled('#save-corrections'));
+      await page.unroute('**/api/cleanup');
+    }
+    assert.equal(writes.length,2,'one explicit save and its exact retry only');
+    console.log(JSON.stringify({passed:true,
+      check:'profile disable/enable retires late success and error without rewriting Prepared'}));
+""",
+    ),
     (
         "optional sentence review and exact retry",
         (1, 1),
@@ -614,16 +709,19 @@ REVIEW_CASES = (
     const prepared=original.replace('umber','amber');
     await page.route('**/api/cleanup',r=>r.fulfill({json:{status:'prepared',
       prepared_text:prepared,correction_mode:'conservative',provider:'synthetic',
-      model:'synthetic',attempts:[],findings:[],findings_status:'complete',lexical_repairs:[]
+      model:'synthetic',attempts:[],findings:[],findings_status:'complete',lexical_repairs:[{
+        operation:'replacement',queue_position:1,
+        original_span:{start:15,end:20,text:'umber'},
+        prepared_span:{start:15,end:20,text:'amber'},
+        context:'Send amber parcel on fries day!',inspection_reason:'Synthetic repair'}]
     }}));
     await fresh(original);
-    await page.selectOption('#draft-preparation-mode','conservative',{force:true});
+    await page.locator('#original-text').dispatchEvent('input');
     await rows.first().waitFor();await page.waitForLoadState('networkidle');
     await loadSentences();
     assert.equal(await page.inputValue('#observed-sentence'),'Send umber parcel on fries day!');
     assert.equal(await page.inputValue('#intended-sentence'),'Send amber parcel on fries day!');
     await page.unroute('**/api/cleanup');
-    await page.selectOption('#draft-preparation-mode','off',{force:true});
     await fresh(original);
     const pos=original.indexOf('fries day');
     await page.route('**/api/cleanup',r=>r.fulfill({json:{status:'unchanged',
@@ -633,7 +731,7 @@ REVIEW_CASES = (
         prepared_span:{start:pos,end:pos+9,text:'fries day'},
         reason:'Synthetic recognition alternative',alternatives:['Friday']}]
     }}));
-    await page.selectOption('#draft-preparation-mode','smart',{force:true});
+    await page.locator('#original-text').dispatchEvent('input');
     await page.getByRole('button',{name:'Accept: Friday',exact:true}).waitFor();
     const umber=original.indexOf('umber');await splice(umber,umber+5,'amber');
     await page.getByRole('button',{name:'Accept: Friday',exact:true}).click();
@@ -650,7 +748,6 @@ REVIEW_CASES = (
     await page.uncheck('#retain-observed-sentence');await page.uncheck('#retain-intended-sentence');
     await page.click('#check-corrections');assert(await page.isEnabled('#save-corrections'));
     await page.unroute('**/api/cleanup');
-    await page.selectOption('#draft-preparation-mode','off',{force:true});
     const long='x'.repeat(490)+' umber parcel';await fresh(long);
     await splice(491,496,'amber');await recognize(rows.first());await loadSentences();
     await page.click('#check-corrections');assert(await page.isDisabled('#save-corrections'));
@@ -667,26 +764,29 @@ REVIEW_CASES = (
 """,
     ),
     (
-        "unclassified generated intent",
+        "generated repair requires explicit save selection",
         (0, 0),
         r"""
     await page.route('**/api/cleanup',r=>r.fulfill({json:{status:'prepared',
       prepared_text:'I am ready',correction_mode:'conservative',provider:'synthetic',
-      model:'synthetic',attempts:[],findings:[],findings_status:'complete',lexical_repairs:[]
+      model:'synthetic',attempts:[],findings:[],findings_status:'complete',lexical_repairs:[{
+        operation:'replacement',queue_position:1,
+        original_span:{start:2,end:4,text:'is'},prepared_span:{start:2,end:4,text:'am'},
+        context:'I am ready',inspection_reason:'Synthetic unresolved change'}]
     }}));
     await page.fill('#original-text','I is ready');
-    await page.selectOption('#draft-preparation-mode','conservative',{force:true});
+    await page.locator('#original-text').dispatchEvent('input');
     await rows.first().waitFor();await page.waitForLoadState('networkidle');
-    await details(rows.first());await page.click('#check-corrections');
-    assert.equal(await rows.first().getByLabel('Correction intent').inputValue(),'unresolved');
+    await details(rows.first());
+    assert.equal(await rows.first().getByLabel('Correction intent').inputValue(),'recognition');
     assert(!await rows.first().locator('input[type=checkbox]').first().isChecked());
     assert(await page.isDisabled('#save-corrections'));
-    await recognize(rows.first());
+    await page.click('#check-corrections');
     assert(await rows.first().locator('input[type=checkbox]').first().isChecked());
     assert(await page.isEnabled('#save-corrections'));
     assert.equal(writes.length,0);
     console.log(JSON.stringify({passed:true,
-      check:'unclassified generated differences require recognition designation'}));
+      check:'generated repairs start unchecked and require explicit save selection'}));
 """,
     ),
     (
@@ -805,10 +905,9 @@ REVIEW_CASES = (
     await page.click('#nav-settings');await page.uncheck('#warn-discard');
     await page.click('#nav-workspace');
     for(const failure of ['unavailable','limit'])for(const intent of ['recognition','style_only']){
-      await page.selectOption('#draft-preparation-mode','off',{force:true});
       await page.locator('#original-text').evaluate(e=>{e.focus();e.select()});
       await page.keyboard.insertText('umber parcel on fries day');
-      await page.selectOption('#draft-preparation-mode','smart',{force:true});
+      await page.locator('#original-text').dispatchEvent('input');
       await page.getByRole('button',{name:'Accept: amber',exact:true}).click();
       await page.waitForLoadState('networkidle');await details(rows.first());
       await rows.first().getByLabel('Correction intent').selectOption(intent);

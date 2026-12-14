@@ -2,16 +2,18 @@
 
 This repository contains the current local Sayloom implementation. It accepts
 Voiceitt-generated, typed, or pasted text; provides an editable Original and a
-source-preserving Prepared result; fails open to Original; and publishes the
-selected outgoing value for local Raycast delivery.
+directly editable Prepared result; fails open to Original; and publishes exact
+current Prepared as Outgoing for explicit copying or local Raycast delivery.
 
 The current implementation is one stage of the product described in
 [`PRODUCT.md`](PRODUCT.md), the sole authority for Sayloom's purpose, audience,
 positioning, roadmap direction, and feature scope. In particular, the intended
 product repairs likely Voiceitt word-recognition errors and calls its generated
-result **Prepared**. Smart correction, review of meaning-bearing changes,
-user-scoped personalization, and hosted operation are not implemented in this
-checkout.
+result **Prepared**. This checkout uses one automatic, versioned preparation
+policy for least-change spelling and passage-supported recognition repair.
+Relevant enabled, explicitly saved Personal Corrections may inform that request;
+they never command replacement. Offline verification does not establish model
+effectiveness or installed-runtime acceptance. Hosted operation remains deferred.
 
 The [product implementation plan](docs/product-implementation-plan.md) records
 the current delivery sequence. The [documentation map](docs/README.md) identifies
@@ -281,11 +283,18 @@ remain exclusively bound by the selected state manifest.
 
 ## Durable prompt configuration
 
-SQLite in the external profile state directory is authoritative for the seeded prompt, immutable custom prompt versions, exact durable default selection, the cleanup default, target definitions and target-operation errors, seed state, and one-time import status. Workspace cleanup requests omit a page-session prompt override, so the server resolves the durable active prompt and returns its exact ID and content hash. Every active prompt is wrapped in the fixed source-preserving product contract before it is sent to a provider, so neither a legacy seed nor a custom version can widen accepted output. Expanded prompt management is intentionally outside the Workspace surface.
+SQLite in the external profile state directory is authoritative for the seeded prompt, immutable custom prompt versions, exact durable prompt selection, target definitions and target-operation errors, seed state, and one-time import status. Workspace cleanup requests omit a page-session prompt override, so the server resolves the durable active prompt and returns its exact ID and content hash. Every active prompt is wrapped in the fixed `preparation-v1` contract before it is sent to a provider. Legacy Off/Conservative/Smart settings and request fields cannot disable or change the effective automatic policy; the retired preference-write route returns 410. No preference migration runs at startup. Expanded prompt management is intentionally outside the Workspace surface.
 
-The **Settings** destination places the persisted default correction mode before durable target management. The saved correction default is snapshotted when the next Original begins; changing it does not reprocess or change the active draft. Conservative results offer a one-shot **Run Smart correction** action, while a Smart default runs automatically without a redundant action. Settings manages target definitions for Amp, iTerm, Supacode, and VS Code plus bounded user-authored targets. **Save definition** never installs. **Install/Regenerate command** explicitly writes one generated command to the configured Raycast Script Commands directory, and Disable/Remove state their command-removal consequences. Generated commands consume only the current outgoing-state API, never press Return, and leave hotkey assignment to Raycast and the user. Application and macOS permission state remains **Not verified** until it is exercised on the Mac that runs Raycast. The fixed **Dev: Open Sayloom** command and four fixed Gate 1 send commands remain available during managed-command verification.
+The **Settings** destination manages Personal Corrections and target definitions for Amp, iTerm, Supacode, and VS Code plus bounded user-authored targets. There is no preparation-mode selector or on/off control. **Save definition** never installs. **Install/Regenerate command** explicitly writes one generated command to the configured Raycast Script Commands directory, and Disable/Remove state their command-removal consequences. Generated commands consume only the current outgoing-state API, never press Return, and leave hotkey assignment to Raycast and the user. Application and macOS permission state remains **Not verified** until it is exercised on the Mac that runs Raycast. The fixed **Dev: Open Sayloom** command and four fixed Gate 1 send commands remain available during managed-command verification.
 
-Original and Prepared default to resizable stacked panes and can switch to a resizable side-by-side layout on wide viewports. Layout, divider positions, and the collapsible navigation rail are local browser preferences; pane maximization is temporary, and narrow viewports enforce stacking without changing the saved desktop preference. Both dividers support pointer and keyboard adjustment, and the editors scroll independently. Original uses the browser's native insertion point; Prepared is read-only. The compact Outgoing status bar explicitly selects Prepared or Original and expands to show route details. Prepared becomes the default after a current successful cleanup; pending, stale, disabled, timed-out, and failed cleanup states fall back to Original, and an explicit per-draft Original selection survives reruns until Clear or reload. Cleanup and publication failures provide persistent, expandable, copyable safe details without including operating text, provider payloads, credentials, stack traces, or private paths.
+Original and Prepared default to resizable stacked panes and can switch to a resizable side-by-side layout on wide viewports. Layout, divider positions, and the collapsible navigation rail are local browser preferences; pane maximization is temporary. Both dividers support pointer and keyboard adjustment, and the editors scroll independently. Prepared starts from generated wording or whole Original and is directly editable, including deliberately empty wording. Owner edits are protected from generation and late responses. Generated recognition repairs remain distinguishable and unchecked for saving; only explicit **Save selected corrections** persists new corrections. Outgoing is current Prepared exactly. Cleanup and publication failures provide persistent, expandable, copyable safe details without including operating text, provider payloads, credentials, stack traces, or private paths.
+
+Each preparation request reads current enabled mappings without writing retrieval events or
+history. Retrieval uses exact normalized lexical boundaries and supplies only reusable
+before/intended phrases, operations and full restrictions, with at most 50 unique matches.
+A 51st match or retrieval failure omits the entire contribution and shows a content-free
+diagnostic while ordinary preparation continues. Retained Original, historical sentences,
+approval history, identifiers and unrelated aliases never enter provider requests.
 
 Cleanup details distinguish provider authentication/access rejection, quota or rate limits, provider service errors, other HTTP rejection, transport failure, timeout, malformed provider responses, and output rejected by provider or local safety checks. The attempted model and provider HTTP status are included when available. Cleanup uses `gemini-3.5-flash` by default and makes one bounded `gemini-2.5-flash` fallback attempt after HTTP 429 or 503; a five-minute per-model cooldown prevents automatic cleanup from repeatedly hitting a transiently failing model. The cleanup timeout remains the total deadline, and every exhausted path still fails open to Original. Normal server logs record only structured provider/model, category/status, duration, and input-length metadata; they never record operating text, prompts, credentials, headers, or provider payloads. The temporary development-only provider traffic session documented above is the explicit exception for request payloads and response bodies; it still never records credentials or headers.
 

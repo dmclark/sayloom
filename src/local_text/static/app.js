@@ -19,9 +19,6 @@
     prepared: document.querySelector("#prepared-text"),
     preparedOrigin: document.querySelector("#prepared-origin"),
     preparedDisplay: document.querySelector("#prepared-display"),
-    draftPreparationMode: document.querySelector("#draft-preparation-mode"),
-    defaultPreparationMode: document.querySelector("#default-preparation-mode"),
-    modeSaveState: document.querySelector("#mode-save-state"),
     smartRepairReview: document.querySelector("#smart-repair-review"),
     smartRepairNote: document.querySelector("#smart-repair-note"),
     smartRepairSummary: document.querySelector("#smart-repair-summary"),
@@ -139,12 +136,9 @@
   let sideBySideShare = DEFAULT_SIDE_BY_SIDE_SHARE;
   let sidebarCollapsed = false;
   let maximizedPane = null;
-  let defaultPreparationMode = "conservative";
-  let draftPreparationMode = "conservative";
   let draftRevision = 0;
   let passageId = crypto.randomUUID();
   let preparedId = crypto.randomUUID();
-  let draftModeOverridden = false;
   let currentOriginalText = elements.original.value;
   let smartRepairs = [];
   let selectedSmartRepair = null;
@@ -243,7 +237,7 @@
   }
 
   function effectiveCorrectionMode() {
-    return draftPreparationMode === "smart" ? "smart" : "conservative";
+    return "automatic";
   }
 
   function clearCleanupAttempts() {
@@ -265,18 +259,28 @@
         ))
       : [];
     clearCleanupAttempts();
-    if (!attempts.length) return;
+    const personalizationNote = {
+      omitted_limit: "Saved corrections omitted: more than 50 mappings matched. Ordinary preparation continued.",
+      unavailable: "Saved corrections unavailable. Ordinary preparation continued.",
+    }[result?.personalization_status];
+    if (!attempts.length && !personalizationNote) return;
     attempts.forEach((attempt) => {
       const item = document.createElement("li");
       const outcome = attempt.outcome === "success" ? "Succeeded" : "Failed";
       item.textContent = `Route ${attempt.route_index + 1}: ${attempt.provider} · ${attempt.model} — ${outcome}`;
       elements.cleanupAttemptList.append(item);
     });
+    if (personalizationNote) {
+      const item = document.createElement("li");
+      item.textContent = personalizationNote;
+      elements.cleanupAttemptList.append(item);
+    }
     const backupSuccess = attempts.some(
       (attempt) => attempt.outcome === "success" && attempt.route_index > 0,
     );
-    elements.cleanupResultStatus.hidden = !backupSuccess;
-    elements.cleanupResultStatus.textContent = backupSuccess ? "Prepared with backup model" : "";
+    elements.cleanupResultStatus.hidden = !backupSuccess && !personalizationNote;
+    elements.cleanupResultStatus.textContent = personalizationNote
+      || (backupSuccess ? "Prepared with backup model" : "");
     elements.cleanupResult.hidden = false;
   }
 
@@ -580,8 +584,6 @@
   }
 
   function renderCorrectionMode() {
-    elements.defaultPreparationMode.value = defaultPreparationMode;
-    elements.draftPreparationMode.value = draftPreparationMode;
     renderSmartRepairReview();
   }
 
@@ -714,7 +716,7 @@
     const outgoingKind = outgoingText ? "prepared" : "empty";
 
     return {
-      cleanup_enabled: draftPreparationMode !== "off",
+      cleanup_enabled: true,
       original_text: originalText,
       prepared_text: preparedText,
       outgoing_text: outgoingText,
@@ -1031,6 +1033,20 @@
     return true;
   }
 
+  function retireSavedMappingAssistance() {
+    window.clearTimeout(cleanupTimer);
+    cleanupTimer = null;
+    abortActiveRequest();
+    smartRepairs.forEach(entry => {
+      if (entry.kind === "finding") entry.recheck = "not-rechecked";
+    });
+    if (["waiting", "cleaning"].includes(status)) {
+      setStatus(elements.prepared.value === elements.original.value ? "unchanged" : "prepared");
+      schedulePublication();
+    }
+    renderSmartRepairReview();
+  }
+
   function restoreOriginalSelection(selection) {
     if (!selection.wasFocused) return;
     elements.original.focus({ preventScroll: true });
@@ -1042,7 +1058,7 @@
     const explanation = manualPreparationProtected()
       ? "Retry blocked: your open or confirmed manual correction is protected. Edit Original to prepare new wording."
       : !errors.cleanup || !["error", "timeout"].includes(status)
-        || draftPreparationMode === "off" || !elements.original.value.trim()
+        || !elements.original.value.trim()
         ? "Retry is available only after preparation fails with preparation enabled."
         : "";
     elements.retryCleanupState.textContent = explanation;
@@ -1065,12 +1081,6 @@
     if (!originalText.trim()) {
       seedPrepared(originalText);
       setStatus("unchanged");
-      schedulePublication();
-      return;
-    }
-    if (draftPreparationMode === "off") {
-      seedPrepared();
-      setStatus("disabled");
       schedulePublication();
       return;
     }
@@ -1123,9 +1133,9 @@
       if (
         !result || typeof result.prepared_text !== "string"
         || !["prepared", "unchanged", "empty_input", "disabled", "timeout", "provider_error"].includes(result.status)
-        || (correctionMode === "smart" && !validateSmartRepairs(
+        || !validateSmartRepairs(
           result.lexical_repairs, originalText, result.prepared_text,
-        ))
+        )
       ) {
         seedPrepared(originalText);
         setStatus("error");
@@ -1147,8 +1157,7 @@
       };
       setStatus(statusMap[result.status]);
       if (
-        correctionMode === "smart"
-        && ["prepared", "unchanged"].includes(result.status)
+        ["prepared", "unchanged"].includes(result.status)
       ) showSmartRepairResult(result.lexical_repairs);
       if (["prepared", "unchanged"].includes(result.status)) {
         // Only bind after the existing request/revision/mode guards accept Prepared.
@@ -1213,13 +1222,7 @@
     if (manualPreparationProtected()) return;
     setCleanupError(null);
     clearCleanupAttempts();
-    invalidateSmartRepairReview(draftPreparationMode === "off" ? "not-rechecked" : "pending");
-    if (draftPreparationMode === "off") {
-      seedPrepared();
-      setStatus("disabled");
-      schedulePublication();
-      return;
-    }
+    invalidateSmartRepairReview("pending");
     abortActiveRequest();
     setStatus("waiting");
     schedulePublication();
@@ -1341,14 +1344,10 @@
       elements.original.dataset.revision = String(draftRevision);
     }
     if (replacedAll) {
-      draftPreparationMode = defaultPreparationMode;
-      draftModeOverridden = false;
       elements.prepared.value = "";
       smartRepairs = [];
       selectedSmartRepair = null;
       invalidateSmartRepairReview();
-    } else if (!currentOriginalText && elements.original.value && !draftModeOverridden) {
-      draftPreparationMode = defaultPreparationMode;
     }
     replaceAllPending = false;
     currentOriginalText = elements.original.value;
@@ -1413,63 +1412,6 @@
   });
   elements.original.addEventListener("input", handleOriginalInput);
 
-  function applyDraftPreparationMode(nextMode) {
-    if (!confirmPreparedLoss()) {
-      elements.draftPreparationMode.value = draftPreparationMode;
-      return;
-    }
-    draftPreparationMode = nextMode;
-    elements.draftPreparationMode.value = nextMode;
-    draftModeOverridden = true;
-    renderCorrectionMode();
-    draftRevision += 1;
-    elements.original.dataset.revision = String(draftRevision);
-    invalidateSmartRepairReview();
-    seedPrepared();
-    elements.prepared.dataset.repairCount = "0";
-    if (draftPreparationMode === "off") {
-      window.clearTimeout(cleanupTimer);
-      abortActiveRequest();
-      setCleanupError(null);
-      setStatus("disabled");
-      publishNow();
-    } else {
-      runCleanup();
-    }
-  }
-
-  elements.draftPreparationMode.addEventListener("change", () => {
-    applyDraftPreparationMode(elements.draftPreparationMode.value);
-  });
-
-  elements.defaultPreparationMode.addEventListener("change", async () => {
-    const previousMode = defaultPreparationMode;
-    const nextMode = elements.defaultPreparationMode.value;
-    elements.defaultPreparationMode.disabled = true;
-    elements.modeSaveState.textContent = "Saving preparation default…";
-    try {
-      const response = await fetch("/api/preferences/preparation-default", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preparation_default: nextMode }),
-      });
-      if (!response.ok) throw await safeHttpError(response, "Preparation default");
-      const result = await readJson(response, "Preparation default");
-      if (!result || result.preparation_default !== nextMode) {
-        throw malformedResponseError("Preparation default", response.status);
-      }
-      defaultPreparationMode = nextMode;
-      elements.modeSaveState.textContent = `${titleCaseState(nextMode)} saved for the next Original.`;
-      renderCorrectionMode();
-    } catch (error) {
-      defaultPreparationMode = previousMode;
-      elements.modeSaveState.textContent = `${error.message} ${error.retryAction}`;
-      renderCorrectionMode();
-    } finally {
-      elements.defaultPreparationMode.disabled = false;
-    }
-  });
-
   elements.layoutStacked.addEventListener("click", () => setLayoutPreference("stacked"));
   elements.layoutSideBySide.addEventListener("click", () => {
     if (!narrowWorkspace.matches) setLayoutPreference("side-by-side");
@@ -1489,10 +1431,8 @@
     window.clearTimeout(publicationTimer);
     abortActiveRequest();
     replaceAllPending = false;
-    draftPreparationMode = defaultPreparationMode;
     draftRevision += 1;
     elements.original.dataset.revision = String(draftRevision);
-    draftModeOverridden = false;
     currentOriginalText = "";
     originalEditRange = null;
     originalUndo.length = 0;
@@ -1619,7 +1559,7 @@
       ? "Enabled for this local profile."
       : entries.length
         ? "Disabled globally. Saved corrections are retained."
-        : "No saved corrections. First reviewed Save creates the profile. Contextual reuse is not active.";
+        : "No saved corrections. First reviewed Save creates the profile for contextual reuse.";
     elements.personalCorrectionsEmpty.hidden = entries.length > 0;
     elements.personalCorrectionList.textContent = "";
     entries.forEach((entry) => {
@@ -1803,6 +1743,7 @@
   });
   elements.deletionConfirm.addEventListener("click", async () => {
     if (!deletionSelection || !elements.deletionUnderstood.checked) return;
+    retireSavedMappingAssistance();
     const { path, conditions } = deletionSelection;
     deletionSelection = null; // A confirmation is single-use, even if its acknowledgement is lost.
     deletionPending = true;
@@ -1858,7 +1799,10 @@
       && (profile.application_instance_id !== personalCorrectionProfile.application_instance_id
         || profile.authorization_generation !== personalCorrectionProfile.authorization_generation);
     personalCorrectionProfile = profile;
-    if (changed) { preparedReview.invalidate(); preparedReview.request(); }
+    if (changed) {
+      retireSavedMappingAssistance();
+      preparedReview.invalidate(); preparedReview.request();
+    }
     renderPersonalCorrections();
   }
 
@@ -2187,6 +2131,7 @@
     catch { elements.personalCorrectionsState.textContent = "Personal corrections could not be reloaded. Retry when ready."; }
   });
   elements.personalCorrectionsToggle.addEventListener("click", async () => {
+    retireSavedMappingAssistance();
     elements.personalCorrectionsToggle.disabled = true;
     elements.personalCorrectionsState.textContent = "Saving…";
     try {
@@ -2351,23 +2296,17 @@
       if (!configResponse.ok) throw await safeHttpError(configResponse, "Workspace configuration");
       const config = await readJson(configResponse, "Workspace configuration");
 
-      defaultPreparationMode = ["off", "conservative", "smart"].includes(config.preparation_default)
-        ? config.preparation_default
-        : "conservative";
       activePromptVersionId = Number.isInteger(config.active_prompt_version_id)
         ? config.active_prompt_version_id
         : null;
-      draftPreparationMode = defaultPreparationMode;
-      draftModeOverridden = false;
       currentOriginalText = elements.original.value;
-      elements.modeSaveState.textContent = `${titleCaseState(defaultPreparationMode)} is the saved default.`;
       renderCorrectionMode();
       renderCleanupConfiguration(config.cleanup_configuration);
 
       invalidateSmartRepairReview();
       seedPrepared();
       loadPersonalCorrections().catch(() => {});
-      setStatus(draftPreparationMode === "off" ? "disabled" : "unchanged");
+      setStatus("unchanged");
       renderCountsAndSelection();
       if (!elements.original.value) elements.original.focus({ preventScroll: true });
     } catch (error) {

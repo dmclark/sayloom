@@ -218,27 +218,6 @@ main { padding-top: 8px; }
   animation: settle-in 450ms 80ms ease-out both;
 }
 
-.draft-preparation-control {
-  display: grid;
-  grid-template-columns: auto minmax(290px, 1fr);
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 0.7rem;
-  font-weight: 750;
-}
-
-.draft-preparation-control select {
-  min-height: 34px;
-  padding: 5px 30px 5px 9px;
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  color: var(--ink);
-  background: var(--paper-bright);
-  font-size: 0.76rem;
-  font-weight: 650;
-}
-
 .button {
   min-height: 36px;
   padding: 7px 14px;
@@ -433,8 +412,6 @@ main { padding-top: 8px; }
 .settings-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
 .settings-section-heading h3 { margin: 0; font: 500 1.18rem/1.2 "Iowan Old Style", Palatino, serif; }
 .settings-section-heading p { max-width: 68ch; margin: 5px 0 0; color: var(--muted); font-size: 0.76rem; line-height: 1.5; }
-.correction-settings label { display: grid; gap: 5px; min-width: 190px; color: var(--muted); font-size: 0.68rem; font-weight: 700; }
-.correction-settings select { min-height: 38px; padding: 7px 30px 7px 9px; border: 1px solid var(--line); border-radius: 2px; color: var(--ink); background: var(--paper-bright); }
 .settings-save-state { min-height: 1.25em; margin: 12px 0 0; color: var(--blue-dark); font-size: 0.72rem; }
 .personal-corrections-settings > .settings-section-heading { align-items: center; }
 .personal-correction-fields {
@@ -1253,8 +1230,6 @@ textarea::placeholder { color: var(--muted); font-style: italic; }
   .masthead { flex-wrap: wrap; gap: 8px 16px; }
   .development-badge { margin-left: auto; }
   .brand-lockup { gap: 12px; }
-  .draft-preparation-control { grid-template-columns: 1fr; width: 100%; }
-  .draft-preparation-control select { width: 100%; }
   .thread-mark { width: 40px; height: 40px; }
   .thread-mark i { width: 34px; }
   .workspace { height: 720px; }
@@ -1277,7 +1252,6 @@ textarea::placeholder { color: var(--muted); font-style: italic; }
   .prepared-body > .smart-repair-review { grid-row: 4; }
   .smart-repair-review { max-height: 360px; border-top: 1px solid var(--line); border-left: 0; }
   .settings-section-heading { align-items: stretch; flex-direction: column; }
-  .correction-settings label { min-width: 0; }
   .personal-correction-fields { grid-template-columns: 1fr; }
   .personal-correction-card header { align-items: flex-start; flex-direction: column; }
   .error-sheet dl {

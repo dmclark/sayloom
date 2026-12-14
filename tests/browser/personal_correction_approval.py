@@ -44,7 +44,7 @@ def run_checks(
         from prepared_editing import CHECKS
 
         checks = CHECKS
-    scratch = ROOT / ".amp/in/orb-backup"
+    scratch = Path(os.environ.get("TMPDIR", ROOT / ".amp/in/tmp")).resolve()
     scratch.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="local-text-correction-check-", dir=scratch) as temporary:
         database = ApplicationDatabase(Path(temporary) / "synthetic.sqlite3")
@@ -72,8 +72,8 @@ def run_checks(
                     request = json.loads(body)
                     original = request["original_text"]
                     result = {
-                        "prepared_text": original[0].upper() + original[1:] + ".",
-                        "status": "prepared",
+                        "prepared_text": original,
+                        "status": "unchanged",
                         "provider": "synthetic",
                         "model": "synthetic",
                         "correction_mode": request["correction_mode"],

@@ -66,7 +66,12 @@ const assert = require('node:assert/strict');
     }
     const output=()=>page.evaluate(()=>['#original-text','#prepared-text'].map(s=>
       document.querySelector(s).value).concat(document.querySelector('#outgoing-kind').textContent));
+    const settled=page.waitForResponse(r=>r.url().endsWith('/api/outgoing-state')
+      &&r.request().method()==='PUT'&&r.request().postDataJSON().status==='disabled');
     await page.fill('#original-text','new unrelated work');
+    await page.waitForFunction(()=>
+      document.querySelector('#outgoing-kind').dataset.state==='disabled');
+    await (await settled).finished();
     await page.waitForLoadState('networkidle');
     const outgoingBefore=requests.filter(r=>r.path==='/api/outgoing-state').length;
     const before=await output();
@@ -156,6 +161,8 @@ const assert = require('node:assert/strict');
       if(action==='pagination') await page.click('#approvals-latest');
       if(action==='workspace') {
         await page.click('#nav-workspace'); await page.fill('#original-text','newer work');
+        await page.waitForFunction(()=>
+          document.querySelector('#outgoing-kind').dataset.state==='disabled');
       }
       if(action==='input') await page.fill('#approval-uuid',fixture.legacy);
       release(); await finished; await page.unroute('**/episodes/'+fixture.v3);
@@ -210,10 +217,12 @@ const assert = require('node:assert/strict');
       .textContent.includes('could not be read'));
     assert.equal(await rows.count(),0);
     assert.deepEqual(errors,[]);
-    assert(!requests.some(r=>/cleanup|inspect|deliver|publish/.test(r.path)));
+    assert.equal(requests.filter(r=>r.path==='/api/cleanup').length,2,
+      'only the two explicit Original edits prepare; inspection never processes');
+    assert(!requests.some(r=>/inspect|deliver|publish/.test(r.path)));
     assert(!requests.some(r=>r.method!=='GET'
       && !['/api/personal-corrections/episodes','/api/personal-corrections/candidates',
-        '/api/outgoing-state'].includes(r.path)));
+        '/api/outgoing-state','/api/cleanup'].includes(r.path)));
     assert.equal(await page.evaluate(()=>sessionStorage.length),0);
     assert(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes('umber'));
     console.log(JSON.stringify({passed:true,checks:[
@@ -223,7 +232,7 @@ const assert = require('node:assert/strict');
       'reload volatile draft loss and read-only reconciliation','late detail/list isolation',
       'missing/deleted UUID ambiguity','privacy-safe unavailable errors','empty/error pages',
       'historical v2 recovery without restoring a legacy writer',
-      'no processing/provider/delivery requests or recovery storage']}));
+      'no inspection-triggered processing, provider/delivery calls or recovery storage']}));
   } finally {await browser.close();}
 })().catch(e=>{console.error(e.stack);process.exit(1)});
 """
@@ -247,7 +256,12 @@ const assert = require('node:assert/strict');
     const profile=async()=>await (await page.request.get(base+api)).json();
     const exported=async()=>await (await page.request.get(base+api+'/export')).json();
     await page.goto(base);
+    const settled=page.waitForResponse(r=>r.url().endsWith('/api/outgoing-state')
+      &&r.request().method()==='PUT'&&r.request().postDataJSON().status==='disabled');
     await page.fill('#original-text','Unrelated current passage');
+    await page.waitForFunction(()=>
+      document.querySelector('#outgoing-kind').dataset.state==='disabled');
+    await (await settled).finished();
     await page.waitForLoadState('networkidle');
     const output=()=>page.evaluate(()=>['#original-text','#prepared-text'].map(s=>
       document.querySelector(s).value).concat(document.querySelector('#outgoing-kind').textContent));
@@ -357,8 +371,11 @@ const assert = require('node:assert/strict');
     assert.equal(deletions().length,3);
     assert.deepEqual(await output(),before);
     assert.equal(writes.filter(r=>r.path==='/api/outgoing-state').length,outgoingWrites);
-    assert(!writes.some(r=>/cleanup|inspect|deliver|publish/.test(r.path)));
-    assert(!writes.some(r=>!r.path.startsWith(api) && r.path!='/api/outgoing-state'));
+    assert.equal(writes.filter(r=>r.path==='/api/cleanup').length,1,
+      'only the explicit Original edit prepares; management never processes');
+    assert(!writes.some(r=>/inspect|deliver|publish/.test(r.path)));
+    assert(!writes.some(r=>!r.path.startsWith(api)
+      && !['/api/outgoing-state','/api/cleanup'].includes(r.path)));
     assert.equal(await page.evaluate(()=>sessionStorage.length),0);
     assert(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes('umber'));
     assert.deepEqual(errors,[]);

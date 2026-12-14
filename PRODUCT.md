@@ -167,7 +167,35 @@ provider calls. It does not change contextual reuse, history or privacy obligati
 
 ## Correction and polishing modes
 
-Cleanup and Smart below retain their existing correction contracts. Their
+**Owner amendment, 2026-12-13 — selected direction, not implemented behavior:**
+Focus on one automatic preparation policy for now, rather than selectable
+Conservative/Smart policies. The earlier aim of maximizing flexibility has not
+yet produced a meaningful correction solution for the owner. This supersedes
+the selectable-policy direction below and ADR-0001's Conservative/Smart choice
+for this increment; it does not select today's Smart implementation unchanged.
+Automatic preparation stays on in the two-field Original/Prepared workflow;
+do not add an on/off or pause control for preparation in this increment. Original
+remains available as the reference, and manual editing and fail-open use remain
+independent of successful processing. This does not remove history-privacy controls.
+Automatic preparation includes spelling and least-change repairs of correctly
+spelled words or short phrases where the passage strongly supports a recognition
+error. Competing plausible meanings leave wording unchanged, with useful
+passage-supported suggestions or findings where available. Awkwardness alone
+does not justify repair. Names, quantities, dates, negation, commitments and
+instructions require stronger support for automatic changes.
+
+Relevant explicitly saved Personal Corrections are included as contextual
+evidence in this increment, not unconditional replacement commands. Disabled or
+deleted corrections do not qualify. Retained whole Original, historical
+sentences and approval history do not enter provider requests. Generating or
+applying a repair does not save a correction; explicit saving remains separate.
+Exact engineering eligibility, retrieval and validation mechanisms remain to be
+specified; these decisions do not establish recognition effectiveness.
+Existing user-authority, privacy, explicit-save and fail-open boundaries remain
+in force. This decision does not authorize runtime activation or deployment.
+
+**Earlier two-stage direction, superseded where it conflicts with the amendment
+above:** Cleanup and Smart below retain their existing correction contracts. Their
 broader automatic correction requirements are not prerequisites for
 inspection-first assistance. Useful influence from explicitly saved Personal
 Corrections is part of the selected delivery boundary; broader automatic Smart
@@ -370,6 +398,18 @@ configuration are unavailable. Historical documentation and Git history remain
 for provenance and grant no authority to resume collection or evaluation.
 
 ## Ongoing suggestions and automatic private activity history
+
+**Owner direction, 2026-12-13 — selected follow-on, not implemented:**
+Save Original and Prepared results on explicit Copy or target delivery. Record
+copying as copying, not proof of receipt by another application. Generation or
+editing alone does not trigger this outgoing-history snapshot. This is activity
+history, separate from explicit Personal Correction saving, and is a separate
+piece of work after the initial single-policy preparation increment. Exact
+snapshot/provenance, failure handling, inspection, privacy controls and managed
+backup/deletion integration require their own bounded contract before
+implementation. Existing history privacy, deletion and no-implicit-reuse
+boundaries below remain in force; this direction does not activate collection
+or authorize historical private-data access.
 
 This is confirmed product direction, not implemented or accepted capability.
 Inspection-first assistance highlights possible spelling, grammar and word-choice
