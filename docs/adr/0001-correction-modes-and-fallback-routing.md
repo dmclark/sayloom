@@ -6,6 +6,14 @@
   and pre-pilot Smart disclosure
 - **Product authority:** [`PRODUCT.md`](../../PRODUCT.md)
 
+**Partly superseded, December 13, 2026:** PRODUCT.md's single-policy amendment
+and [issue #234](https://github.com/dmclark/sayloom/issues/234) replace the
+Conservative/Smart choice with one always-on `preparation-v1` policy, including
+bounded read-only saved-mapping evidence. Legacy preferences cannot select an
+alternate policy. Correction authority remains separate from provider routing;
+existing route, deadline and spending safeguards remain in force. The decision
+below records the earlier selectable-policy design, not current mode selection.
+
 ## Context
 
 Sayloom currently exposes cleanup enablement and correction mode as separate

@@ -213,8 +213,8 @@ def test_selected_correction_mode_reaches_route_output_validation() -> None:
         )
     )
 
-    assert observed == [CorrectionMode.SMART]
-    assert result.correction_mode is CorrectionMode.SMART
+    assert observed == [CorrectionMode.AUTOMATIC]
+    assert result.correction_mode is CorrectionMode.AUTOMATIC
 
 
 def test_eligible_failure_advances_once_with_ordered_safe_attribution() -> None:

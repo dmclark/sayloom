@@ -716,19 +716,20 @@ the exact approval outcome reconcilable in management; do not resave altered
 content under the same approval ID. Reload loses unsaved review, not a committed
 mapping. Save failure never triggers provider retries.
 
-### Contextual influence in the existing Smart request
+### Contextual influence in automatic preparation
 
 Server-owned retrieval supplies only matched, enabled, approved mappings to
-the existing Smart request's untrusted evidence frame. Add no model pass,
+the single automatic preparation request as typed untrusted evidence under
+`preparation-v1` ([#234](https://github.com/dmclark/sayloom/issues/234)). Add no model pass,
 detector service, provider choice, request stream or automatic retry. Public
 callers do not supply profile rows or owner IDs. Original-first review/save
-does not require Smart availability.
+does not require provider availability.
 
-Conservative/Cleanup receives no Personal Corrections in its prompt, request,
-eligibility, validation or fallback. Its independent findings remain possible.
-The minimum uses Smart findings and the retained bounded Smart repair path;
-personalized Conservative findings would require a new reconciliation that
-preserves Cleanup independence and the single-request contract.
+This supersedes the earlier Smart-only retrieval boundary for this increment.
+Legacy Off/Conservative/Smart values cannot select another preparation policy.
+The fixed policy permits least-change spelling and passage-supported recognition
+repairs, abstains when meanings compete and applies stronger caution to
+consequential wording. Mechanical lexical budgets do not establish semantic correctness.
 
 Retain exact NFKC/apostrophe/casefold/whitespace normalization, lexical boundaries,
 significant punctuation, deterministic ordering, duplicate handling and the
@@ -751,7 +752,7 @@ remain hypotheses, not verified speech.
 
 Retain the findings contract's limits, statuses, independently validated
 code-point spans and explicit chosen-alternative application at the bound
-Original occurrence. Automatic Smart changes retain PRODUCT.md's stricter
+Prepared occurrence. Automatic changes retain PRODUCT.md's stricter
 eligibility and complete lexical-change visibility. Keep CART clean, Outgoing
 exact and manual editing/copying/delivery uninterrupted.
 

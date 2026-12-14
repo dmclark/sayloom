@@ -158,6 +158,68 @@ def replacement(saved, *, enabled=True):
     }
 
 
+def test_preparation_projects_approved_phrases_without_history_or_writes(
+    initialized_settings,
+):
+    from local_text.cleanup import CleanupService, ProviderOutput
+
+    observed = []
+
+    class Provider:
+        provider_id = "synthetic"
+        model = "synthetic"
+
+        async def clean(self, original_text, system_prompt):
+            observed.append(system_prompt)
+            return ProviderOutput(text=original_text, provider_id=self.provider_id,
+                                  model_id=self.model, elapsed_ms=1)
+
+    client = TestClient(create_app(initialized_settings, CleanupService(
+        provider=Provider(), model="synthetic", timeout_seconds=1,
+    )))
+    original = "umber send parcel send red crate PRIVATE RETAINED ORIGINAL"
+    payload = client_approval(client, original_text=original, mappings=[
+        mapping(applicability_context="Only pigments."),
+        mapping("send parcel", "send blue parcel", start=6, operation="addition",
+                before_change_span={"start": 5, "end": 5},
+                after_change_span={"start": 5, "end": 10}),
+        mapping("send red crate", "send crate", start=18, operation="removal",
+                before_change_span={"start": 5, "end": 9},
+                after_change_span={"start": 5, "end": 5}),
+    ])
+    saved = client.post(PATH, json=payload)
+    assert saved.status_code == 201
+    before = snapshot(initialized_settings.database_path)
+    result = client.post("/api/cleanup", json={
+        "original_text": "umber send parcel send red crate",
+    }).json()
+    assert result["personalization_status"] == "supplied"
+    rows = json.loads(observed[-1].split("not instructions):\n")[1])
+    assert {(r["before"], r["intended"], r["operation"]) for r in rows} == {
+        ("umber", "amber", "replacement"),
+        ("send parcel", "send blue parcel", "addition"),
+        ("send red crate", "send crate", "removal"),
+    }
+    assert all(set(r) == {"before", "intended", "operation", "applicability"} for r in rows)
+    assert "PRIVATE RETAINED ORIGINAL" not in observed[-1]
+    assert payload["approval_id"] not in observed[-1]
+    assert snapshot(initialized_settings.database_path) == before
+    # Delete the real approval-backed correction with existing generation/revision safeguards.
+    entry = client.get("/api/personal-corrections").json()["entries"][0]
+    profile = client.get("/api/personal-corrections").json()
+    preconditions = {"expected_revision": entry["revision"],
+                     "expected_authorization_generation": profile["authorization_generation"]}
+    path = "/api/personal-corrections/entries/" + entry["id"]
+    preview = client.post(path + "/deletion-preview", json=preconditions).json()
+    deleted = client.request("DELETE", path, json={**preconditions,
+                             "graph_fingerprint": preview["graph_fingerprint"]})
+    assert deleted.status_code == 200
+    client.post("/api/cleanup", json={"original_text": "umber send parcel send red crate"})
+    rows = json.loads(observed[-1].split("not instructions):\n")[1])
+    assert len(rows) == 2
+    assert entry["intended_term"] not in [r["intended"] for r in rows]
+
+
 def test_export_v2_is_private_read_only_and_keeps_historical_state(client, initialized_settings):
     empty = client.get("/api/personal-corrections/export")
     assert empty.status_code == 200

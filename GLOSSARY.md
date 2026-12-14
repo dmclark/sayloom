@@ -52,14 +52,20 @@ eligibility and abstention rules for presentation fixes, spelling, and contextua
 effectively unambiguous misrecognitions.
 _Avoid_: Presentation-only cleanup, Smart frontier, generic rewriting
 
+**Automatic preparation**:
+The single always-on policy for least-change spelling and passage-supported recognition repair,
+with abstention when meanings compete and stronger caution for consequential wording. Relevant
+explicitly saved mappings are contextual evidence, never replacement commands.
+_Avoid_: Polishing, verified speech, unconditional replacement
+
 **Conservative preparation**:
-The current incomplete Cleanup implementation stage. It may change capitalization, punctuation,
-apostrophes, and whitespace but preserves every lexical word.
+The superseded source-preserving Cleanup stage. It changes capitalization, punctuation,
+apostrophes, and whitespace while preserving every lexical word.
 _Avoid_: Permanent correction mode, complete Cleanup contract
 
 **Smart correction**:
-The versioned moving frontier for less-determinate, contextual, or user-dependent repair, followed
-by Cleanup. Its meaning-bearing changes remain reviewable.
+The earlier selectable frontier for contextual or user-dependent repair, followed by Cleanup.
+The single Automatic preparation policy supersedes that policy choice for the current increment.
 _Avoid_: Cleanup, rewrite, transcript recovery
 
 **Prepared**:
@@ -97,7 +103,7 @@ _Avoid_: Spelling-only correction, generic rewriting, verified transcript recove
 
 **Personal Correction**:
 A user-reviewed before → intended mapping explicitly saved for later contextual reuse in
-inspection-first assistance or Smart correction.
+preparation and inspection-first assistance.
 It may describe a replacement or an anchored addition/removal; it is evidence of the user's
 intended wording, not an unconditional replacement rule or research authorization.
 _Avoid_: Automatically learned correction, training example, confirmed model output
@@ -114,14 +120,15 @@ phrases nonempty; it is not the edit's location or evidence of contextual applic
 _Avoid_: Occurrence identity, semantic applicability, optimal context
 
 **Private correction profile**:
-Explicitly enabled, user-owned knowledge that may inform inspection-first assistance or Smart
-correction. It does not affect core Cleanup.
+Explicitly enabled, user-owned mappings that may inform Automatic preparation and inspection-first
+assistance. Disabling the profile suspends reuse without deleting saved corrections.
 _Avoid_: Cleanup dependency, memory, training data
 
 **Correction memory**:
 Retained knowledge derived through an explicit, separately approved saving interaction. In the
 Personal Corrections loop, saved mappings and linked occurrence history provide this knowledge;
-ordinary use implies no learning authorization. It does not affect core Cleanup.
+ordinary use implies no learning authorization. Only approved reusable mappings inform preparation;
+linked occurrence history grants no provider-reuse permission.
 _Avoid_: Private correction profile, implicit learning
 
 **Cleanup evaluation**:

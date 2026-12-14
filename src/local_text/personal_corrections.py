@@ -1,6 +1,7 @@
 """Owner-scoped persistence for the local Personal corrections profile."""
 
 import json
+import re
 import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -12,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
-from local_text.cleanup import _lexical_tokens
+from local_text.cleanup import SavedMappingEvidence, _lexical_tokens
 from local_text.correction_alignment import (
     EVIDENCE_LIMIT,
     comparison_work,
@@ -827,6 +828,81 @@ class PersonalCorrectionStore:
                 entries=self._entry_records(session, entries),
                 authorization_generation=profile.authorization_generation,
             )
+
+    def relevant_mappings(self, original_text: str) -> tuple[SavedMappingEvidence, ...] | None:
+        """Fresh, read-only reusable wording projection; None means omit the whole contribution."""
+        passage = normalize_correction_text(original_text)
+        if not passage:
+            return ()
+
+        def lexical(character: str) -> bool:
+            return (
+                character.isalnum()
+                or character in "_'"
+                or unicodedata.category(character).startswith("M")
+            )
+
+        matches = []
+        with self.database.session_factory() as session:
+            session.execute(text("BEGIN"))
+            enabled = session.scalar(
+                select(PersonalCorrectionProfile.enabled).where(
+                    PersonalCorrectionProfile.owner_id == LOCAL_OWNER_ID,
+                )
+            )
+            if not enabled:
+                return ()
+            # Deliberately do not load approval/occurrence records or retained Original.
+            rows = session.execute(
+                select(
+                    PersonalCorrectionEntry.operation,
+                    PersonalCorrectionEntry.reusable_before_text,
+                    PersonalCorrectionAlias.observed_alias,
+                    PersonalCorrectionEntry.intended_term,
+                    PersonalCorrectionEntry.applicability_context,
+                )
+                .join(
+                    PersonalCorrectionAlias,
+                    (PersonalCorrectionAlias.entry_id == PersonalCorrectionEntry.id)
+                    & (PersonalCorrectionAlias.owner_id == LOCAL_OWNER_ID),
+                )
+                .where(
+                    PersonalCorrectionEntry.owner_id == LOCAL_OWNER_ID,
+                    PersonalCorrectionEntry.enabled.is_(True),
+                )
+                .order_by(
+                    PersonalCorrectionEntry.created_at,
+                    PersonalCorrectionEntry.id,
+                    PersonalCorrectionAlias.created_at,
+                    PersonalCorrectionAlias.id,
+                )
+            )
+            for operation, reusable_before, alias, intended, restriction in rows:
+                before = reusable_before if operation in {"addition", "removal"} else alias
+                trigger = normalize_correction_text(before)
+                if not trigger:
+                    continue
+                if not any(
+                    (match.start() == 0 or not lexical(passage[match.start() - 1]))
+                    and (
+                        match.start() + len(trigger) == len(passage)
+                        or not lexical(passage[match.start() + len(trigger)])
+                    )
+                    for match in re.finditer(f"(?={re.escape(trigger)})", passage)
+                ):
+                    continue
+                evidence = SavedMappingEvidence(
+                    before=before,
+                    intended=intended,
+                    operation=operation or "replacement",
+                    applicability=restriction,
+                )
+                # Repeated occurrences never multiply a mapping; meanings/restrictions survive.
+                if evidence not in matches:
+                    matches.append(evidence)
+                    if len(matches) > 50:
+                        return None
+        return tuple(matches)
 
     def entry_history(self, entry_id: str) -> dict[str, object]:
         """Bounded, text-free links into the shared approval inspector."""

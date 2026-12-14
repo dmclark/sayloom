@@ -27,7 +27,7 @@ from local_text.cleanup import (
     _thinking_config,
     _validate_output,
 )
-from local_text.prompts import SMART_CORRECTION_SYSTEM_PROMPT, SOURCE_PRESERVING_SYSTEM_PROMPT
+from local_text.prompts import PREPARATION_SYSTEM_PROMPT
 
 
 @pytest.mark.parametrize(
@@ -89,7 +89,7 @@ def test_openrouter_failures_preserve_original_and_safe_attribution(
                 provider=adapter, model=adapter.model, timeout_seconds=30
             ).clean(
                 CleanupRequest(original_text="synthetic source", enabled=True),
-                system_prompt=SOURCE_PRESERVING_SYSTEM_PROMPT,
+                system_prompt=PREPARATION_SYSTEM_PROMPT,
             )
         assert result.prepared_text == "synthetic source"
         assert result.attempts[0].failure_class is failure_class
@@ -130,7 +130,7 @@ def test_original_prepared_contract_rejects_legacy_vocabulary() -> None:
     canonical = CleanupRequest(original_text="synthetic source", correction_mode="smart")
 
     assert canonical.original_text == "synthetic source"
-    assert canonical.correction_mode is CorrectionMode.SMART
+    assert canonical.correction_mode is CorrectionMode.AUTOMATIC
     with pytest.raises(ValidationError):
         CleanupRequest(raw_text="synthetic source")
 
@@ -156,8 +156,8 @@ def test_original_prepared_contract_rejects_legacy_vocabulary() -> None:
         )
 
 
-def test_empty_input_and_disabled_cleanup_do_not_call_provider() -> None:
-    provider = StaticProvider("unused")
+def test_empty_input_skips_provider_but_legacy_disabled_does_not() -> None:
+    provider = StaticProvider("synthetic raw")
     service = CleanupService(provider=provider, model=provider.model, timeout_seconds=1)
 
     empty = run_cleanup(service, "")
@@ -165,9 +165,9 @@ def test_empty_input_and_disabled_cleanup_do_not_call_provider() -> None:
 
     assert empty.status is CleanupStatus.EMPTY_INPUT
     assert empty.prepared_text == ""
-    assert disabled.status is CleanupStatus.DISABLED
+    assert disabled.status is CleanupStatus.UNCHANGED
     assert disabled.prepared_text == "synthetic raw"
-    assert provider.calls == 0
+    assert provider.calls == 1
 
 
 def test_successful_and_unchanged_cleanup_are_distinguished() -> None:
@@ -224,7 +224,7 @@ def test_smart_prepared_returns_server_computed_replacement() -> None:
     ]
 
 
-def test_smart_request_supplies_only_explicit_ephemeral_evidence() -> None:
+def test_request_supplies_explicit_ephemeral_task_context() -> None:
     observed: list[tuple[str, tuple[str, ...], str]] = []
 
     class ObservingProvider(StaticProvider):
@@ -251,8 +251,6 @@ def test_smart_request_supplies_only_explicit_ephemeral_evidence() -> None:
                 original_text="send teh synthetic report",
                 correction_mode="smart",
                 task_context="Writing a release note.",
-                relevant_curated_knowledge=["Prefer the term synthetic report."],
-                curated_knowledge_enabled=True,
             ),
             "Synthetic cleanup instruction",
         )
@@ -261,7 +259,7 @@ def test_smart_request_supplies_only_explicit_ephemeral_evidence() -> None:
     assert result.status is CleanupStatus.PREPARED
     assert observed[0][0:2] == (
         "Writing a release note.",
-        ("Prefer the term synthetic report.",),
+        (),
     )
     assert "least-change" in observed[0][2]
 
@@ -339,7 +337,7 @@ def test_output_validator_rejects_instruction_following_and_novel_language(
         _validate_output(raw_text, provider_output, CorrectionMode.CONSERVATIVE)
 
 
-def test_cleanup_applies_fixed_source_preserving_rules_before_configured_prompt() -> None:
+def test_cleanup_applies_fixed_preparation_contract_before_configured_prompt() -> None:
     observed: list[str] = []
 
     class ObservingProvider(StaticProvider):
@@ -362,18 +360,90 @@ def test_cleanup_applies_fixed_source_preserving_rules_before_configured_prompt(
 
     assert result.status is CleanupStatus.PREPARED
     assert len(observed) == 1
-    assert observed[0].startswith(SOURCE_PRESERVING_SYSTEM_PROMPT)
-    assert "Preserve every source word in the same order, including fillers." in observed[0]
+    assert observed[0].startswith(PREPARATION_SYSTEM_PROMPT)
+    assert "competing plausible meanings" in observed[0]
     assert observed[0].endswith("Rewrite the source with novel language.")
-    assert observed[0].index(SOURCE_PRESERVING_SYSTEM_PROMPT) < observed[0].index(
+    assert observed[0].index(PREPARATION_SYSTEM_PROMPT) < observed[0].index(
         "Rewrite the source with novel language."
     )
 
 
 def test_fixed_prompts_require_conservative_filler_preservation() -> None:
-    assert "including fillers" in SOURCE_PRESERVING_SYSTEM_PROMPT
-    assert "including fillers" in SMART_CORRECTION_SYSTEM_PROMPT
-    assert "removable leading fillers" not in SMART_CORRECTION_SYSTEM_PROMPT
+    assert "Preserve fillers" in PREPARATION_SYSTEM_PROMPT
+    assert "Model confidence is not" in PREPARATION_SYSTEM_PROMPT
+    assert "quantities, dates, negation, commitments and instructions" in PREPARATION_SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize(
+    ("source", "proposed"),
+    [
+        ("Send teh synthetic parcel.", "Send the synthetic parcel."),
+        (
+            "Screw the lid onto the jar with its threat facing inward.",
+            "Screw the lid onto the jar with its thread facing inward.",
+        ),
+        (
+            "Keep the umber pigment beside the amber pigment.",
+            "Keep the umber pigment beside the amber pigment.",
+        ),
+        ("The parcel is a quiet thunderstorm.", "The parcel is a quiet thunderstorm."),
+        ("Meet by the bank.", "Meet by the bank."),
+        ("Do not send the parcel on Tuesday.", "Do not send the parcel on Tuesday."),
+    ],
+)
+def test_automatic_policy_accepts_bounded_synthetic_repairs_and_preservation_controls(
+    source: str,
+    proposed: str,
+) -> None:
+    # Mocked responses exercise eligibility mechanics, not actual model interpretation.
+    class Provider:
+        provider_id = "synthetic"
+        model = "synthetic"
+
+        async def clean(self, original_text, system_prompt):
+            assert original_text == source
+            assert system_prompt.startswith(PREPARATION_SYSTEM_PROMPT)
+            return ProviderOutput(
+                text=proposed,
+                provider_id=self.provider_id,
+                model_id=self.model,
+                elapsed_ms=1,
+            )
+
+    service = CleanupService(provider=Provider(), model="synthetic", timeout_seconds=1)
+    result = asyncio.run(service.clean(CleanupRequest(original_text=source), ""))
+    assert result.prepared_text == proposed
+    assert result.correction_mode is CorrectionMode.AUTOMATIC
+    assert len(result.lexical_repairs) == (0 if source == proposed else 1)
+
+
+@pytest.mark.parametrize(
+    ("source", "proposed", "expected_status"),
+    [
+        ("Um uh hmm send the parcel.", "Um uh hmm send the parcel.", CleanupStatus.UNCHANGED),
+        ("Um uh hmm send teh parcel.", "Um uh hmm send the parcel.", CleanupStatus.PREPARED),
+        ("Um uh hmm send the parcel.", "Hmm send the parcel.", CleanupStatus.PREPARED),
+        ("Um uh hmm send the parcel.", "Send the parcel.", CleanupStatus.PROVIDER_ERROR),
+    ],
+)
+def test_automatic_lexical_budget_counts_actual_filler_edits(
+    source: str, proposed: str, expected_status: CleanupStatus,
+) -> None:
+    service = CleanupService(
+        provider=StaticProvider(proposed), model="test-model", timeout_seconds=1,
+    )
+
+    result = run_cleanup(service, source)
+
+    assert result.status is expected_status
+    assert result.prepared_text == (
+        source if expected_status is CleanupStatus.PROVIDER_ERROR else proposed
+    )
+    if expected_status is CleanupStatus.PROVIDER_ERROR:
+        assert result.error.code == "cleanup_output_rejected"
+    else:
+        assert result.error is None
+        assert len(result.lexical_repairs) == (0 if source == proposed else 1)
 
 
 def test_timeout_fails_open_to_raw_text() -> None:
@@ -411,7 +481,7 @@ def test_provider_error_and_rejected_output_fail_open_to_raw_text() -> None:
         provider=StaticProvider("x" * 2_000), model="test-model", timeout_seconds=1
     )
     filler_removal_service = CleanupService(
-        provider=StaticProvider("Send the synthetic report."),
+        provider=StaticProvider("Publish final results."),
         model="test-model",
         timeout_seconds=1,
     )
