@@ -1,6 +1,6 @@
 # Sayloom product implementation plan
 
-- **Status:** Bounded Prepared workflow delivered through #209/#224/#211/#210; #212 affected-feature acceptance and #188 history/activation remain outstanding, alongside #134/#135 privacy and operational prerequisites
+- **Status:** Bounded Prepared deliveries and #134/#135/#234/#212 engineering closeouts are recorded; cleanup-feedback/navigation reconciliation is selected first, then #235 browser Copy-to-History; broader #188 and applicable installed/activation obligations remain
 - **Audience:** Product, design, engineering, research, and delivery contributors
 - **Product authority:** [`PRODUCT.md`](../PRODUCT.md)
 - **Architecture decision:** [ADR-0002](adr/0002-personal-corrections-ownership-and-state-portability.md)
@@ -50,14 +50,10 @@ constraints and migration/pending-v2 cutover. These bounded deliveries are merge
 [#224 via PR #226](https://github.com/dmclark/sayloom/pull/226),
 [#211 via PR #227](https://github.com/dmclark/sayloom/pull/227), and
 [#210 via PR #229](https://github.com/dmclark/sayloom/pull/229).
-They do not establish #212 acceptance or #188 history/activation completion. The selected
+Bounded combined engineering acceptance is recorded in [closed #212](https://github.com/dmclark/sayloom/issues/212#issuecomment-7708986258) and merged PR #237, with its stated isolation/accessibility limits. This does not establish installed acceptance or #188 history/activation completion. The selected
 [Prepared engineering contracts](personal-corrections-implementation-spec.md#prepared-engineering-contracts)
 define shared comparison/evidence limits and lineage across #209/#210/#224;
-#210/#211 consume #224's contract and #212 follows all three. #135 owns retention
-inspection/export-v2/shared-evidence deletion; #134 owns backup protection,
-configuration, expiry and deletion-safe restore. They are ordinary-use prerequisites,
-not implied complete by #209 or by bounded #212 acceptance. #188 retains broader
-activation sequencing; no historical umbrella or inheritance work is resumed.
+#210/#211 consume #224's contract. Closed #135/PR #233 records bounded retention privacy delivery (browser Download remains deferred as permitted); closed #134/PR #232 records managed-backup mechanisms and verification. Their engineering closure does not establish installed enrollment/configuration or operational activation. #188 retains broader activation/history residuals; #235 has its own history safety gates. No historical umbrella or inheritance work is resumed.
 
 Finalized policies supersede conflicting older clauses below: ambiguous changes
 need manual recognition-repair designation in optional details; generated repairs
@@ -79,15 +75,12 @@ representation, not edit location or proven contextual usefulness.
 
 Protected managed backups now have a 30-day default with configuration-file override;
 live deletion may leave wording until expiry and user exports remain outside scope.
-Legacy deadlines, stopped-service expiry and deletion-safe restore require design/
-verification. V3 API/receipts, per-episode Original, exact retries and the
+Legacy deadlines, stopped-service expiry and deletion-safe restore have bounded #134 engineering delivery; applicable installed operational evidence remains separate. V3 API/receipts, per-episode Original, exact retries and the
 no-new-v2-writes cutover are implemented in the bounded deliveries above;
-this status does not establish performance or affected-feature acceptance.
+the bounded #212 completion record qualifies performance and affected-feature engineering acceptance without claiming installed or activation readiness.
 Exact committed pending-v2 retries reconcile read-only; absent UUIDs cannot write.
 Preserve populated v2 data/receipts; pre-0007 content refusal remains independent.
-Backup configuration/mechanisms remain separate recommendations/gates. Complete affected
-isolated checks, then privacy/operational prerequisites and owner review before
-separate migration/restart/activation authorization. Any new retention policy needs
+Backup mechanisms are delivered under #134; applicable installed configuration, operational evidence and owner review remain separate before migration/restart/activation authorization. Any new retention policy needs
 explicit approval. This reconciliation starts no implementation and passes no gate.
 
 ## Current implementation sequence
@@ -108,6 +101,42 @@ a separate effectiveness assessment. The
 [ordinary-use boundary](personal-corrections-execution-guide.md#ordinary-use-boundary)
 distinguishes that decision from required engineering verification. No
 implementation, private-data use, spending or activation is authorized here.
+
+### Selected backlog sequence — 2026-12-15
+
+The owner selected preserved cleanup-feedback/Personal Corrections navigation
+reconciliation first, followed by the complete browser Copy-to-History vertical
+slice under [#235](https://github.com/dmclark/sayloom/issues/235); the third slot is
+empty. These reuse existing proposed tickets 1 and 2, still unpublished and
+unapproved. The first ticket's expanded scope includes the compact stable flag
+area, empty-template removal, failure disclosure, existing protected Retry and
+the approved navigation split. Preserve the WIP; exact transfer/reconciliation
+and affected verification are future work, not delivered main behavior.
+
+The history follow-on includes explicit separate-store preparation, visible
+History inspection, pause/private controls, truthful immutable action records,
+bounded in-memory retries and honest recording failures. It is not storage
+plumbing. Ordinary recording activation remains disabled pending #235's separate
+safety/lifecycle/operational gates. This bounded outgoing-history contract does
+not complete broader [#188](https://github.com/dmclark/sayloom/issues/188) and
+ADR-0003 activity history or authorize historical import/reuse.
+
+Reassess #97/#156 after UI reconciliation for demonstrated residual gaps only;
+#128 needs provenance-placement triage and #147 a startup-input gap audit.
+#188 retains residual management/reuse/history obligations, API-cost uncertainty,
+exact installed Stable parity and applicable operational/activation readiness.
+#172 remains closed under the accepted OpenAI Direct/30-second request-cap
+decision; no provider/timing reconciliation or efficacy assessment is revived.
+
+The obsolete programmes in #9/#46/#131 and their retired child contracts are
+historical, not deferred execution plans. Retirement does not pass their
+checklists. Compatible safeguards remain in PRODUCT and current specifications.
+#137/#141/#157/#166/#191/#230/#231 remain deferred capabilities; reconcile
+#157/#191 overlap before either resumes. Administrative closeouts do not block
+the selected engineering sequence. Project Focus owns selection, Roadmap groups
+by Product area, and each issue's current summary owns its residual scope.
+Selection grants no ticket-publication, implementation, operations or delivery
+authority.
 
 ### Earlier #192 design checkpoint, superseded by bounded delivery
 
@@ -183,8 +212,7 @@ normal-route findings and chosen-alternative application, occurrence-sensitive
 lifecycle, failure-only Retry and memory-only Original Undo/Redo. The merged
 #210 workflow supersedes their interaction. The earlier reported 227 offline
 checks do not establish current native-browser acceptance, usefulness, cost or
-release readiness. #212 acceptance and broader saved-correction/history
-obligations remain outstanding; merger does not authorize activation.
+release readiness. Later #212 records bounded combined engineering acceptance; broader saved-correction/history and applicable installed/activation obligations remain. Merger does not authorize activation.
 
 ### Implementation order
 
@@ -207,10 +235,8 @@ obligations remain outstanding; merger does not authorize activation.
    now owns manual review/save representation, source-specific APIs, capture
    events and migration direction. The Prepared amendment supersedes its earlier
    entry path; #209/#224/#211/#210 are delivered as linked above. Broader reuse,
-   management/export and #212 acceptance remain separate work. Personal Corrections
-   backup mechanisms under the selected configurable 30-day protected retention
-   and its history activation sequence remain open. History
-   still requires passage identity, event ordering, stale/late responses,
+   residual management/export, broader history and applicable installed/activation obligations remain in #188. #134/#135/#234/#212 have bounded engineering closeouts, not blanket operational sign-off. History
+   still requires its contracted passage identity, event ordering, stale/late responses,
    crash/retry recovery, recording-failure behavior, pause/private semantics,
    deletion and managed-backup restore before recording activation. Obtain
    applicable approval for exact private destinations and operational/provider
@@ -233,10 +259,7 @@ obligations remain outstanding; merger does not authorize activation.
 
 ### Correction authority and ordinary-use amendment — 2026-11-18
 
-PRODUCT.md governs correction and prompting improvements. Preserve #193 and the
-existing #196/#197 increment, including later lifecycle, immediate application
-and failure-only Retry. #197 remains the single end-to-end findings/application
-issue; it does not complete #188 or #192. Useful saved-correction influence,
+PRODUCT.md governs correction and prompting improvements. This November 18 checkpoint is historical: later #210 replaces the old #193/#196 interaction, #192 has completed bounded decision work, and #212 records combined engineering acceptance. Preserve compatible lifecycle, explicit application and protected Retry safeguards; these deliveries do not complete #188. Useful saved-correction influence,
 prospective history, accessible review and managed backup/deletion remain broader
 obligations.
 
@@ -310,12 +333,7 @@ and overflow diagnostics. Do not retain rejected model wording by default; this
 direction does not select raw provider-payload retention. Findings, actions,
 final copied wording, and Keep do not establish verified intent.
 
-Exact storage destinations, event/snapshot granularity, recording-failure
-behavior, pause/private-passage semantics, restore-safe deletion mechanics,
-diagnostic content limits, and review/reprocessing authorization UX remain
-unresolved before recording activation. No mechanism is selected here. The
-separate Personal Corrections backup implementation remains gated under the
-selected configurable 30-day protected-retention policy.
+The bounded #235 outgoing-history contract settles its engineering mechanisms, including separate storage, immutable outgoing-action snapshots, failure/retry behavior, pause/private semantics and restore-safe deletion. It does not settle the broader #188 event history or review/reprocessing authorization. #134 records delivered Personal Corrections backup mechanisms under the unchanged configurable 30-day policy. Applicable installed/history safety and operational evidence remain required before separately approved activation.
 The interim #197 route does not waive these history requirements or authorize
 importing historical private records.
 
@@ -349,8 +367,7 @@ completion or activation of the broader capability. Further implementation,
 document/tracker publication and operations require separate authorization.
 The [earlier first-increment design](personal-corrections-implementation-spec.md#approved-provider-free-original-reviewsave-technical-design)
 retains provenance for provider-free manual review/save representation. Broader representation,
-backup mechanisms and saved-correction/history activation sequencing remain open as
-described above. The historical umbrella
+residual management/export and saved-correction/history activation sequencing remain as described above; #134 backup mechanisms and #234 contextual retrieval now have bounded engineering delivery. The historical umbrella
 and child graph are not resumed. Broader requirements and unrelated continuity
 work remain retained references, not authority to activate operations.
 
@@ -428,7 +445,7 @@ Personal Corrections database or export; Keychain storage is deferred.
 
 ## Historical correction and evaluation sequence
 
-The deferred automatic-correction prototype is documented in the staged plan in the
+The retired automatic-correction programme is preserved in the historical staged plan in the
 [focused specification](automatic-correction-prototype-spec.md), coordinated by
 [the automatic-correction initiative](https://github.com/dmclark/sayloom/issues/46).
 It preserves prior technical context but does not authorize evaluation,
@@ -749,6 +766,8 @@ or weakening privacy and fail-open guarantees.
 - Remaining limitations and deferred scope are documented before release.
 
 ## Recommended implementation choice
+
+**Historical recommendation:** The following Cleanup/Smart recommendation predates #234. Current main implements the single automatic preparation policy in #234; this section is provenance, not an instruction to restore modes or resume the retired evaluation chain.
 
 Keep the product stages Cleanup and Smart correction. Preserve the current
 Conservative preparation boundary until a separately qualified Cleanup version

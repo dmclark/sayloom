@@ -1,9 +1,9 @@
 # Personal Corrections execution guide
 
-- **Status:** Bounded Prepared workflow delivered through #209/#224/#211/#210; #212 acceptance, #188 history/activation and #134/#135 privacy/operational prerequisites remain outstanding
+- **Status:** Bounded Prepared delivery and #134/#135/#234/#212 engineering closeouts are recorded; selected UI reconciliation precedes #235 browser Copy-to-History; broader #188 and applicable installed/activation residuals remain
 - **Active phase:** No broader phase activated by this guide; bounded deliveries do not complete phase 3
 - **Initial user:** One implicit private local user
-- **Last reconciled:** 2026-12-08, through merged PR #229; ordinary-use and no-assessment boundaries retained, with no new activation authority
+- **Last reconciled:** 2026-12-15, through bounded engineering closeouts and the confirmed backlog sequence; no ticket-publication, implementation or activation authority
 - **Product authority:** [`PRODUCT.md`](../PRODUCT.md)
 - **Architecture decision:** [ADR-0002](adr/0002-personal-corrections-ownership-and-state-portability.md)
 - **Domain vocabulary:** [`GLOSSARY.md`](../GLOSSARY.md)
@@ -44,6 +44,42 @@ change when the separate application history policy changes.
 within its retained capability; it activates no phase. Formal evaluation is deferred. Renewing it
 requires a new approved evaluation purpose and contract; an older research
 document or open issue does not authorize resumption.
+
+### Selected backlog sequence — 2026-12-15
+
+The owner selected preserved cleanup-feedback/Personal Corrections navigation
+reconciliation first, followed by the complete browser Copy-to-History vertical
+slice under [#235](https://github.com/dmclark/sayloom/issues/235); the third slot is
+empty. These reuse existing proposed tickets 1 and 2, still unpublished and
+unapproved. The first ticket's expanded scope includes the compact stable flag
+area, empty-template removal, failure disclosure, existing protected Retry and
+the approved navigation split. Preserve the WIP; exact transfer/reconciliation
+and affected verification are future work, not delivered main behavior.
+
+The history follow-on includes explicit separate-store preparation, visible
+History inspection, pause/private controls, truthful immutable action records,
+bounded in-memory retries and honest recording failures. It is not storage
+plumbing. Ordinary recording activation remains disabled pending #235's separate
+safety/lifecycle/operational gates. This bounded outgoing-history contract does
+not complete broader [#188](https://github.com/dmclark/sayloom/issues/188) and
+ADR-0003 activity history or authorize historical import/reuse.
+
+Reassess #97/#156 after UI reconciliation for demonstrated residual gaps only;
+#128 needs provenance-placement triage and #147 a startup-input gap audit.
+#188 retains residual management/reuse/history obligations, API-cost uncertainty,
+exact installed Stable parity and applicable operational/activation readiness.
+#172 remains closed under the accepted OpenAI Direct/30-second request-cap
+decision; no provider/timing reconciliation or efficacy assessment is revived.
+
+The obsolete programmes in #9/#46/#131 and their retired child contracts are
+historical, not deferred execution plans. Retirement does not pass their
+checklists. Compatible safeguards remain in PRODUCT and current specifications.
+#137/#141/#157/#166/#191/#230/#231 remain deferred capabilities; reconcile
+#157/#191 overlap before either resumes. Administrative closeouts do not block
+the selected engineering sequence. Project Focus owns selection, Roadmap groups
+by Product area, and each issue's current summary owns its residual scope.
+Selection grants no ticket-publication, implementation, operations or delivery
+authority.
 
 ## Live implementation surface
 
@@ -148,17 +184,12 @@ The bounded replacement implementation is merged through
 [#224 / PR #226](https://github.com/dmclark/sayloom/pull/226),
 [#211 / PR #227](https://github.com/dmclark/sayloom/pull/227), and
 [#210 / PR #229](https://github.com/dmclark/sayloom/pull/229).
-This status reconciliation authorizes no activation and establishes no #212
-acceptance or #188 history/activation completion.
+Later [#212 completion](https://github.com/dmclark/sayloom/issues/212#issuecomment-7708986258) and merged PR #237 record bounded combined engineering acceptance with stated limitations. This establishes neither installed acceptance nor #188 history/activation completion and authorizes no activation.
 #209 retains backend validation, #210 owns browser reconciliation,
 #211 retains read-only approval recovery and #212 verifies affected behavior.
 #224 owns the new backend Original/provenance/named-replacement contract and
 API/receipt/migration cutover gates. #210/#211 depend on that shared contract;
-#212 follows #210/#211/#224. #135 owns inspection/export-v2/shared-evidence
-deletion; #134 owns managed-backup protection/configuration/expiry/restore.
-These privacy/operational prerequisites remain required before ordinary use,
-not implied complete by #209 or bounded acceptance. #188 retains broader
-saved-correction/history activation sequencing.
+#212 combined engineering acceptance followed those deliveries. Closed #135/PR #233 records bounded inspection/deletion/privacy delivery; browser Download remains deferred as permitted. Closed #134/PR #232 records backup protection/expiry/restore mechanisms. Applicable installed configuration and operational evidence remain separate; #188 retains broader saved-correction/history activation sequencing and #235 its distinct history safety contract.
 
 The finalized owner policies supersede conflicting older clauses and prompts in
 this guide: manually designate ambiguous recognition repairs in optional details;
@@ -184,14 +215,12 @@ and deletion-safe restore remain gated, not runtime configuration delivered here
 The selected [Prepared engineering contracts](personal-corrections-implementation-spec.md#prepared-engineering-contracts)
 define bounded comparison/evidence and lineage (#209/#210/#224), v3 API/
 database/receipts and pending-v2 cutover (#224). The linked deliveries implement
-these bounded contracts; #212 affected-feature acceptance remains outstanding.
+these bounded contracts; #212 later records bounded combined engineering acceptance with its stated limitations.
 Merged implementation is not performance acceptance or operational authorization.
 Use per-episode Original, exact historical retry, no new v2 writes after cutover
 and read-only reconciliation of exact committed v2 retries. Preserve populated v2;
 the older pre-0007 content refusal does not permit clearing it. Warning mechanism
-and production desktop accessibility belong to #210. Before activation, complete
-#135 privacy closure and #134 backup/restore verification, then obtain separate
-operational authority. Any new product/privacy policy needs owner approval.
+and production desktop accessibility belong to #210 and the bounded #212 repair. #134/#135 engineering closure is recorded; before activation establish applicable installed configuration/operational evidence and obtain separate operational authority. Any new product/privacy policy needs owner approval.
 Preserve explicit-save, binding, ownership, history and operational boundaries.
 Historical deliveries remain evidence for their original scope only.
 
@@ -397,7 +426,7 @@ resumed, advance a marker only after its exit gate and recorded evidence.
 | 1 | Complete | Development-state root migration | An explicit, verified migration moves registered state data to `${XDG_DATA_HOME:-~/.local/share}/local-text/dev-states/`; normal startup never migrates. |
 | 2a | Complete | Evidence Collection Workspace/runtime retirement | UI, APIs, session behavior, arming, leases, receipts, delivery gates, runtime exposure, and dedicated runtime tests are removed while ordinary preparation, Copy, and delivery remain. |
 | 2b | Complete | Participant-package retirement | Issue #143 removed package creation, validation, administration, configuration, and dedicated package tests while preserving historical docs and Git. |
-| 3 | Partial delivery: #209/#224/#211/#210 merged; #212 acceptance and broader privacy/history/activation outstanding | Personal Corrections | The Prepared amendment records bounded delivered work, not complete contextual or management/privacy delivery. Retain the broader bounded contract: explicit saving, all anchored repair types, durable `local` ownership, contextual Smart influence/abstention, Cleanup independence, management, current-state deletion, registered-state purge and private export. Further build work needs separate authorization. Preserve Prepared/CART and late-result protections. Verify the selected managed-backup policy before complete durable-deletion acceptance or complete-contribution activation; decide saved-correction/history activation sequencing explicitly. The broader Smart flywheel is not resumed. |
+| 3 | Bounded #209/#224/#211/#210/#134/#135/#234/#212 deliveries recorded; broader residuals in #188 and applicable installed/history activation remain | Personal Corrections | The Prepared amendment and later #134/#135/#234/#212 closeouts record bounded saving, privacy/backup, contextual retrieval and combined acceptance, with their stated limits. #188 retains broader management/export/reuse/history and applicable installed/activation obligations; #235 owns its outgoing-history slice. The earlier Cleanup/Smart programme is historical, not a reason to restore modes. Preserve anchored mappings, durable `local` ownership, explicit persistence, Prepared/CART and late-result protections. Further work and operational activation need separate authorization. |
 | 4 | Blocked by phase 3 | New-state inheritance | A new state inherits and verifies a transactional snapshot from the explicitly activated eligible source; failures prevent activation, no-source creation reports empty, and existing states remain untouched. |
 
 ### Existing partial implementation evidence
@@ -609,17 +638,7 @@ design; this assessment cannot establish complete durable deletion.
 
 ## Deferred tracks
 
-The following work remains valid but inactive:
-
-- account-independent lexical Cleanup discovery and qualification;
-- automatic Smart strategy comparison and held-out selection;
-- participant-package preparation and formal intended-text evaluation, unless
-  a new purpose and contract are approved;
-- optional standalone model-repair confirmation and outcome feedback, not the
-  agreed successful Smart-repair save path;
-- hosted identity, cross-user isolation, and hosted persistence;
-- pilots, partner demonstrations, and broad efficacy claims; and
-- multi-user personalization or learning.
+The old lexical discovery/qualification, Smart comparison, participant/evaluation and pilot programmes are retired, with evidence preserved; they are not deferred execution plans. Renewal requires a new purpose/contract and applicable permissions. Optional helped/wrong feedback (#137), inheritance (#141), failure history/diagnostics (#157/#191), manual-edit assistance (#166), one-editor exploration (#230) and additive checking (#231) remain deferred. Hosted identity, cross-user isolation/persistence and multi-user learning remain unselected. The older #45 confirmation interaction is superseded, distinct from optional feedback.
 
 Resume one of these tracks only through a new explicit decision that updates
 the active phase in this guide. Do not infer resumption from an existing open
@@ -704,11 +723,11 @@ the recommendation and a copy-ready prompt for the single next research task.
 
 When a phase completes:
 
-1. record its linked issue or specification and decisive verification evidence;
-2. change that row to **Complete**;
-3. mark exactly one unblocked row **Active**;
-4. update **Active phase** and **Last confirmed** at the top; and
-5. revise the copy-ready current prompt if the next deliverable changed.
+1. Record the linked issue, bounded scope, delivery and decisive evidence with its limitations.
+2. Change only the satisfied row to **Complete**; retain broader residual requirements explicitly.
+3. Update the affected current issue summary and Project fields together; replace contradictory summaries and preserve labeled history.
+4. Update **Active phase** and **Last reconciled** only to reflect separately authorized work. An unblocked row does not automatically become selected or active.
+5. Revise a current prompt only when the separately selected next deliverable changes; historical prompts remain provenance.
 
 Do not mark a phase complete from planning, mocked UI alone, or an unverified
 implementation. Local edits and passing checks also do not imply that work is
