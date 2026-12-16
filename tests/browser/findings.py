@@ -41,13 +41,16 @@ const assert=require('node:assert/strict');
     });
     await page.goto(process.argv[1]);
     await page.waitForFunction(()=>
-      document.querySelector('#outgoing-kind').dataset.state==='disabled');
+      document.querySelector('#outgoing-kind').dataset.state==='unchanged');
     const original='📝 send umber then umber parcel pigment';
     const prepared='📝 Send umber, then umber parcel pigment.';
     await page.fill('#original-text',original);
-    await page.selectOption('#draft-preparation-mode','conservative',{force:true});
     const findings=page.locator('.prepared-finding-row');
     await page.waitForFunction(()=>document.querySelectorAll('.prepared-finding-row').length===3);
+    // Findings are inspectable hypotheses, not correction candidates to save.
+    assert(await page.locator('#smart-repair-review').isVisible());
+    assert(await page.locator('#smart-repair-summary').isHidden());
+    assert(await page.locator('.prepared-review-actions').isHidden());
     assert.equal(await page.inputValue('#prepared-text'),prepared);
     assert.deepEqual(await page.locator('#prepared-highlights mark').allTextContents(),
       ['umber','parcel','pigment']);
@@ -72,6 +75,8 @@ const assert=require('node:assert/strict');
     assert(await page.locator('.prepared-correction-row input[type=checkbox]').first().isChecked());
     assert((await page.locator('.prepared-correction-row').textContent())
       .includes('Accepted suggestion'));
+    assert(await page.locator('#smart-repair-summary').isVisible());
+    assert(await page.locator('.prepared-review-actions').isVisible());
     await page.click('#uncheck-corrections'); await page.click('#check-corrections');
     assert.equal(await findings.locator('input:checked').count(),0);
     assert.equal(cleanups.length,1,'Accept and checking must not generate');
@@ -85,15 +90,13 @@ const assert=require('node:assert/strict');
     await page.waitForFunction(()=>document.querySelector('.prepared-correction-row'));
     assert(!await page.locator('.prepared-correction-row input').first().isChecked());
 
-    // Cancel mode loss before mutation, and preserve exact text/identity on cancel.
+    // Cancel clearing before mutation, preserving exact text on cancel.
     const before=await page.inputValue('#prepared-text');
     page.once('dialog',d=>d.dismiss());
-    await page.selectOption('#draft-preparation-mode','off',{force:true});
+    await page.click('#clear-text');
     assert.equal(await page.inputValue('#prepared-text'),before);
-    assert.equal(await page.inputValue('#draft-preparation-mode'),'conservative');
     await page.click('#nav-settings'); await page.uncheck('#warn-discard');
     await page.click('#nav-workspace');
-    await page.selectOption('#draft-preparation-mode','off',{force:true});
 
     // Both desktop layouts keep text and mirror aligned. Native wrapping/scroll
     // offsets must agree, with HTML-like text rendered literally.
@@ -140,7 +143,7 @@ const assert=require('node:assert/strict');
       'bidirectional text/list selection','zero/one/multiple alternatives',
       'Accept edits only Prepared',
       'checked acceptance distinct from unresolved findings','Undo/Redo retires authorization',
-      'cancel mode loss before mutation','1280/1480 stacked/side-by-side mirror alignment',
+      'cancel clearing before mutation','1280/1480 stacked/side-by-side mirror alignment',
       'literal HTML-like text','composition and untracked fallback']}));
   }finally{await browser.close();}
 })().catch(e=>{console.error(e.stack);process.exit(1)});

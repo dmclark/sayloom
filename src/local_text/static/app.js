@@ -23,6 +23,7 @@
     smartRepairNote: document.querySelector("#smart-repair-note"),
     smartRepairSummary: document.querySelector("#smart-repair-summary"),
     smartRepairList: document.querySelector("#smart-repair-list"),
+    preparedReviewActions: document.querySelector(".prepared-review-actions"),
     clear: document.querySelector("#clear-text"),
     originalCount: document.querySelector("#original-count"),
     preparedCount: document.querySelector("#prepared-count"),
@@ -34,7 +35,6 @@
     cleanupStatus: document.querySelector("#cleanup-status"),
     retryCleanup: document.querySelector("#retry-cleanup"),
     retryCleanupState: document.querySelector("#retry-cleanup-state"),
-    cleanupResult: document.querySelector("#cleanup-result"),
     cleanupResultStatus: document.querySelector("#cleanup-result-status"),
     cleanupAttemptDetails: document.querySelector("#cleanup-attempt-details"),
     cleanupAttemptList: document.querySelector("#cleanup-attempt-list"),
@@ -63,7 +63,9 @@
     workspaceOutgoing: document.querySelector("#workspace-outgoing"),
     navWorkspace: document.querySelector("#nav-workspace"),
     navSettings: document.querySelector("#nav-settings"),
+    navCorrections: document.querySelector("#nav-corrections"),
     settingsManager: document.querySelector("#settings-manager"),
+    correctionsManager: document.querySelector("#corrections-manager"),
     personalCorrectionsToggle: document.querySelector("#personal-corrections-toggle"),
     personalCorrectionsState: document.querySelector("#personal-corrections-state"),
     personalCorrectionsEmpty: document.querySelector("#personal-corrections-empty"),
@@ -174,7 +176,19 @@
         application_instance_id: receipt.approval.application_instance_id, entries: [...entries.values()] };
       if (changed) { preparedReview.invalidate(); preparedReview.request(); }
     },
-    renderExtras: () => renderPreparedFindings(),
+    renderExtras: () => {
+      renderPreparedFindings();
+      const hasCandidates = preparedReview.rows.length > 0;
+      const hasItems = hasCandidates || smartRepairs.length > 0;
+      const hasReviewNotice = preparedReview.hasNotice
+        || preparedReview.model?.splices.length > 0
+        || (preparedReview.model?.text && preparedReview.reviewSequence !== preparedReview.sequence);
+      elements.smartRepairReview.hidden = !hasItems && !hasReviewNotice
+        && !preparedReview.saveState.textContent && !preparedReview.pending;
+      elements.smartRepairSummary.hidden = !hasCandidates;
+      elements.preparedReviewActions.hidden = !hasCandidates
+        && !preparedReview.pending;
+    },
     onLocate: span => {
       const characters = Array.from(elements.prepared.value);
       elements.prepared.focus({ preventScroll: true });
@@ -241,7 +255,6 @@
   }
 
   function clearCleanupAttempts() {
-    elements.cleanupResult.hidden = true;
     elements.cleanupResultStatus.hidden = true;
     elements.cleanupResultStatus.textContent = "";
     elements.cleanupAttemptDetails.open = false;
@@ -281,7 +294,6 @@
     elements.cleanupResultStatus.hidden = !backupSuccess && !personalizationNote;
     elements.cleanupResultStatus.textContent = personalizationNote
       || (backupSuccess ? "Prepared with backup model" : "");
-    elements.cleanupResult.hidden = false;
   }
 
   function validateSmartRepairs(repairs, originalText, preparedText) {
@@ -495,8 +507,6 @@
   });
 
   function renderSmartRepairReview() {
-    elements.smartRepairReview.hidden = false;
-    elements.workspace.classList.add("has-smart-repair-review");
     preparedReview.render();
   }
 
@@ -811,7 +821,30 @@
       elements.cleanupRecovery.hidden = error === null;
       elements.retryCleanup.hidden = error === null;
       elements.retryCleanupState.textContent = "";
-    } else trigger.disabled = error === null;
+      trigger.textContent = error ? "Clean up unavailable" : "Attempt details";
+      trigger.classList.toggle("has-error-details", error !== null);
+      elements.cleanupRecovery.textContent = "";
+      if (error) {
+        const summary = document.createElement("p");
+        summary.textContent = error.summary;
+        const ledger = document.createElement("dl");
+        errorFields(error).forEach(([label, value]) => {
+          const term = document.createElement("dt");
+          const description = document.createElement("dd");
+          term.textContent = label;
+          description.textContent = value;
+          ledger.append(term, description);
+        });
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "button button-quiet";
+        copy.textContent = "Copy details";
+        copy.addEventListener("click", () => copyError("cleanup", copy));
+        elements.cleanupRecovery.append(summary, ledger, copy);
+      }
+      return;
+    }
+    trigger.disabled = error === null;
     trigger.classList.toggle("has-error-details", error !== null);
     if (error === null) {
       trigger.removeAttribute("aria-label");
@@ -820,8 +853,7 @@
       }
       return;
     }
-    const statusText = kind === "cleanup" ? "Cleanup unavailable" : trigger.textContent.trim();
-    if (kind === "cleanup") trigger.textContent = statusText;
+    const statusText = trigger.textContent.trim();
     trigger.setAttribute("aria-label", `${statusText}. View ${kind} error details`);
   }
 
@@ -849,17 +881,17 @@
     elements.errorDialog.showModal();
   }
 
-  async function copyError() {
-    const error = errors[elements.errorDialog.dataset.kind];
+  async function copyError(kind = elements.errorDialog.dataset.kind, button = elements.copyError) {
+    const error = errors[kind];
     if (!error) return;
     const text = errorFields(error).map(([label, value]) => `${label}: ${value}`).join("\n");
     try {
       await navigator.clipboard.writeText(text);
-      elements.copyError.textContent = "Copied";
+      button.textContent = "Copied";
     } catch (_error) {
-      elements.copyError.textContent = "Copy unavailable";
+      button.textContent = "Copy unavailable";
     }
-    window.setTimeout(() => { elements.copyError.textContent = "Copy details"; }, 1_500);
+    window.setTimeout(() => { button.textContent = "Copy details"; }, 1_500);
   }
 
   function showCopyFeedback(buttonLabel, announcement) {
@@ -1179,8 +1211,8 @@
         setCleanupError(makeError({
           operation: "Cleanup",
           summary: result.status === "timeout"
-            ? "Cleanup timed out; Outgoing is using Original."
-            : "Cleanup failed; Outgoing is using Original.",
+            ? "Cleanup timed out; Prepared remains available for editing and copying."
+            : "Cleanup failed; Prepared remains available for editing and copying.",
           model: typeof result.model === "string" ? result.model : null,
           httpStatus: Number.isInteger(safe?.http_status) ? safe.http_status : null,
           code: typeof safe?.code === "string" ? safe.code : "cleanup_unavailable",
@@ -1453,7 +1485,6 @@
     elements.original.focus();
   });
 
-  elements.cleanupStatus.addEventListener("click", () => openErrorDetails("cleanup"));
   elements.publication.addEventListener("click", () => openErrorDetails("publication"));
   elements.closeErrorDialog.addEventListener("click", () => elements.errorDialog.close());
   elements.errorDialog.addEventListener("click", (event) => {
@@ -1462,7 +1493,7 @@
   elements.errorDialog.addEventListener("close", () => {
     elements.errorDialog.dataset.kind = "";
   });
-  elements.copyError.addEventListener("click", copyError);
+  elements.copyError.addEventListener("click", () => copyError());
 
   elements.workspaceResizer.addEventListener("pointerdown", (event) => {
     activeResizePointer = event.pointerId;
@@ -1778,7 +1809,7 @@
     elements.personalCorrectionList.replaceChildren();
     preparedReview.invalidate();
     preparedReview.request();
-    if (!elements.settingsManager.hidden) {
+    if (!elements.correctionsManager.hidden) {
       try { await loadPersonalCorrections(); } catch { message += " Current corrections could not be reloaded."; }
       loadApprovalPage();
     }
@@ -1969,11 +2000,6 @@
   });
   elements.approvalClose.addEventListener("click", closeApprovalDetail);
   elements.approvalUuid.addEventListener("input", closeApprovalDetail);
-  document.querySelector("#inspect-prepared-approvals").addEventListener("click", () => {
-    elements.approvalUuid.value = preparedReview.lastApprovalId || "";
-    showDestination("settings");
-    document.querySelector("#approval-inspection").scrollIntoView({ block: "start" });
-  });
 
   function renderTargetList() {
     elements.targetList.textContent = "";
@@ -2083,24 +2109,28 @@
 
   function showDestination(destination) {
     const settingsVisible = destination === "settings";
-    const workspaceVisible = !settingsVisible;
+    const correctionsVisible = destination === "corrections";
+    const workspaceVisible = destination === "workspace";
     elements.workspace.hidden = !workspaceVisible;
     elements.workspaceControls.hidden = !workspaceVisible;
     elements.workspaceOutgoing.hidden = !workspaceVisible;
     elements.settingsManager.hidden = !settingsVisible;
+    elements.correctionsManager.hidden = !correctionsVisible;
     elements.navWorkspace.classList.toggle("is-active", workspaceVisible);
     elements.navSettings.classList.toggle("is-active", settingsVisible);
+    elements.navCorrections.classList.toggle("is-active", correctionsVisible);
     elements.navWorkspace.toggleAttribute("aria-current", workspaceVisible);
     elements.navSettings.toggleAttribute("aria-current", settingsVisible);
+    elements.navCorrections.toggleAttribute("aria-current", correctionsVisible);
     if (!settingsVisible && elements.targetDialog.open) elements.targetDialog.close();
-    if (!settingsVisible) {
+    if (!correctionsVisible) {
       closeCorrectionDeletion();
       ++correctionLoadRequest;
       elements.personalCorrectionList.replaceChildren();
       ++approvalPageRequest;
       closeApprovalDetail();
     }
-    if (settingsVisible) {
+    if (correctionsVisible) {
       loadApprovalPage();
       loadPersonalCorrections().catch(() => {
         elements.personalCorrectionsState.textContent = "Personal corrections could not be loaded.";
@@ -2125,6 +2155,11 @@
     showDestination("workspace");
   });
   elements.navSettings.addEventListener("click", () => showDestination("settings"));
+  elements.navCorrections.addEventListener("click", () => {
+    if (!confirmDiscardTargetDraft()) return;
+    targetDirty = false;
+    showDestination("corrections");
+  });
   elements.personalCorrectionsReload.addEventListener("click", async () => {
     closeCorrectionDeletion();
     try { await loadPersonalCorrections(); }

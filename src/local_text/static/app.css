@@ -651,21 +651,6 @@ main { padding-top: 8px; }
 .panel-number { color: var(--blue); }
 .prepared-panel .panel-number { color: var(--blue-dark); }
 .prepared-heading-actions { gap: 8px; min-width: 0; }
-.cleanup-recovery { gap: 4px; }
-.cleanup-status {
-  appearance: none;
-  min-height: 28px;
-  padding: 4px 8px;
-  border: 0;
-  color: var(--blue-dark);
-  background: transparent;
-  cursor: pointer;
-  font-size: 0.7rem;
-  font-weight: 750;
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-}
 .panel-maximize {
   flex: none;
   min-width: 70px;
@@ -693,25 +678,43 @@ main { padding-top: 8px; }
 .prepared-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(200px, 29%, 310px);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
 }
 
 .prepared-body > .editor-wrap { min-width: 0; }
+.prepared-flags {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: rgba(219, 234, 246, 0.42);
+}
+.prepared-flag-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+.prepared-flag-actions .button { min-height: 28px; padding: 4px 7px; font-size: 0.65rem; }
+#retry-cleanup-state { font-size: 0.7rem; line-height: 1.5; }
+#retry-cleanup-state:empty { display: none; }
+#cleanup-status.has-error-details { color: #a12622; }
+#cleanup-status:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+#cleanup-recovery { color: var(--ink); }
+#cleanup-recovery dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 8px 0;
+}
+#cleanup-recovery dt { font-weight: 700; }
+#cleanup-recovery dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .cleanup-metadata {
   display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 12px;
   padding: 6px 12px;
   border-bottom: 1px solid rgba(75, 99, 119, 0.24);
   background: rgba(255, 255, 255, 0.48);
 }
-.prepared-body > .editor-wrap,
-.prepared-body > .smart-repair-review { grid-row: 2; }
-
 .cleanup-result {
   display: flex;
   flex-wrap: wrap;
@@ -723,16 +726,15 @@ main { padding-top: 8px; }
   line-height: 20px;
 }
 
-.cleanup-result[hidden] { display: none; }
 .cleanup-result-status { font-weight: 750; }
 .cleanup-attempt-details { min-width: 0; overflow-wrap: anywhere; }
-.cleanup-attempt-details summary {
+.cleanup-attempt-details > summary {
   cursor: pointer;
   font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.cleanup-attempt-details ol {
+.cleanup-attempt-details > ol {
   display: grid;
   gap: 3px;
   margin: 6px 0 2px;
@@ -745,9 +747,6 @@ main { padding-top: 8px; }
   min-width: 0;
   min-height: 0;
   padding: 14px;
-  overflow: auto;
-  border-left: 1px solid var(--line);
-  background: rgba(219, 234, 246, 0.42);
 }
 
 .smart-repair-review > * { min-width: 0; }
@@ -905,8 +904,6 @@ textarea::placeholder { color: var(--muted); font-style: italic; }
 .panel-footer-actions { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .panel-footer-actions .button { min-height: 30px; padding: 5px 10px; font-size: 0.66rem; }
 .panel-footer-actions .button:disabled { opacity: 0.72; }
-.original-retry { margin-left: auto; justify-content: flex-end; text-align: right; font-size: 0.75rem; }
-.original-retry .button { font-size: inherit; }
 #retry-cleanup-state { max-width: 65ch; letter-spacing: normal; }
 #model-label { color: var(--ink); }
 
@@ -1061,7 +1058,6 @@ textarea::placeholder { color: var(--muted); font-style: italic; }
 .publication-state[data-state="error"] > span:first-child { background: var(--night); }
 
 .cleanup-disclosure {
-  grid-column: 2;
   min-width: 0;
   color: var(--muted);
   font-size: 0.68rem;
@@ -1069,7 +1065,7 @@ textarea::placeholder { color: var(--muted); font-style: italic; }
 
 .cleanup-disclosure summary {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px;
@@ -1150,6 +1146,11 @@ textarea::placeholder { color: var(--muted); font-style: italic; }
     height: 100%;
     min-height: 0;
   }
+
+  .settings-manager,
+  .settings-sheet { height: 100%; }
+
+  .settings-sheet { scrollbar-gutter: stable; }
 }
 
 @media (max-width: 1100px) {

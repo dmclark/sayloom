@@ -421,7 +421,7 @@ def test_development_page_identifies_development_brand(tmp_path: Path) -> None:
         "</article>", maxsplit=1
     )[0]
     assert 'class="panel-footer original-panel-footer"' in original_panel
-    assert 'id="retry-cleanup"' in original_panel.split("<footer", maxsplit=1)[1]
+    assert 'id="retry-cleanup"' not in original_panel
     assert 'id="maximize-original"' not in original_panel
     assert 'id="run-cleanup"' not in original_panel
     assert 'id="clear-text"' not in original_panel
@@ -489,20 +489,25 @@ def test_status_errors_use_one_accessible_privacy_safe_dialog(
         0
     ]
 
-    assert 'id="cleanup-status"' in prepared_header
-    assert "Cleanup unavailable</button>" in prepared_header
+    assert 'id="cleanup-status"' not in prepared_header
+    assert '<summary id="cleanup-status">Attempt details</summary>' in page
     assert 'id="retry-cleanup"' not in prepared_header
-    assert ">Retry</button>" in page
+    assert ">Retry Clean Up</button>" in page
+    flags = page.split('class="prepared-flags"', maxsplit=1)[1].split("</aside>")[0]
+    assert 'id="retry-cleanup"' in flags
+    assert 'id="inspect-prepared-approvals"' not in page
+    attempt_details = flags.split('id="cleanup-attempt-details"', maxsplit=1)[1]
+    assert 'id="cleanup-disclosure"' in attempt_details.split("</details>", maxsplit=1)[0]
     assert 'id="cleanup-status"' not in outgoing
     assert 'id="retry-cleanup"' not in outgoing
     assert '<span id="outgoing-kind"' in page
     assert '<button id="publication-state"' in page
     assert page.count('<dialog id="error-details-dialog"') == 1
-    assert page.count('aria-controls="error-details-dialog"') == 2
+    assert page.count('aria-controls="error-details-dialog"') == 1
     assert 'id="cleanup-error"' not in page
     assert 'id="publication-error"' not in page
     assert "Copy details" in page
-    assert 'elements.cleanupStatus.addEventListener("click"' in script
+    assert 'elements.cleanupStatus.addEventListener("click"' not in script
     assert 'elements.publication.addEventListener("click"' in script
     assert "elements.errorDialog.showModal()" in script
     assert "navigator.clipboard.writeText" in script
@@ -2062,6 +2067,7 @@ class Element {
     this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
     this.lastElementChild = { textContent: "" };
     this.listeners = {};
+    this.children = [];
     this.selectionStart = 0;
     this.selectionEnd = 0;
   }
@@ -2563,7 +2569,7 @@ const settle = async () => {
   const stale = {
     prepared: elements["#prepared-text"].value,
     outgoing: elements["#outgoing-kind"].textContent,
-    attemptsHidden: elements["#cleanup-result"].hidden,
+    attemptsClosed: !elements["#cleanup-attempt-details"].open,
   };
 
   holdConservative = false;
@@ -2615,7 +2621,7 @@ const settle = async () => {
         "stale": {
             "prepared": "Original two",
             "outgoing": "Using Prepared",
-            "attemptsHidden": True,
+            "attemptsClosed": True,
         },
         "backup": {
             "mode": "automatic",
@@ -2896,10 +2902,9 @@ async function settle() { await new Promise((resolve) => setImmediate(resolve));
             "prepared": "send teh report",
             "status": "error",
             "outgoing": "Using Prepared",
-            "trigger": "Cleanup unavailable",
+            "trigger": "Clean up unavailable",
             "recoveryHidden": False,
-            "dialogOpen": True,
-            "dialogKind": "cleanup",
+            "dialogOpen": False,
         },
         "retry": {
             "prepared": "send the report now",
@@ -3044,7 +3049,8 @@ def test_configurable_workspace_uses_native_caret_and_accessible_controls(
     assert 'aria-valuemax="75"' in page.text
     assert 'class="panel-prompt-control"' not in page.text
     assert 'class="prepared-heading-actions"' in page.text
-    assert page.text.count('class="utility-rail-icon"') == 2
+    assert page.text.count('class="utility-rail-icon"') == 3
+    assert 'id="nav-corrections"' in page.text
     assert 'setLayoutPreference("side-by-side")' in script.text
     assert 'aria-orientation", sideBySide ? "vertical" : "horizontal"' in script.text
     assert "ArrowLeft: sideBySide ? currentShare - 2" in script.text
