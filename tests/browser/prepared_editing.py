@@ -70,6 +70,11 @@ const assert=require('node:assert/strict');
     assert.equal(writes[0].mappings[0].occurrences[0].source_layer,'starting_prepared');
     assert.equal(writes[0].mappings[0].occurrences[0].source_range.start,second-1); // astral prefix
     assert.equal('current_prepared_text' in writes[0],false);
+    // Navigation must preserve the exact pending approval and reviewed passage.
+    await page.click('#nav-corrections');await page.waitForLoadState('networkidle');
+    await page.click('#nav-settings');await page.click('#nav-workspace');
+    assert.equal(await page.inputValue('#prepared-text'),corrected);
+    assert(await page.locator('#retry-corrections').isVisible());
     await page.click('#retry-corrections');
     await page.waitForFunction(()=>
       document.querySelector('#prepared-save-state').textContent.startsWith('Saved selected'));
@@ -166,8 +171,8 @@ const assert=require('node:assert/strict');
     await page.click('#copy-outgoing');
     assert.equal(await page.evaluate(()=>window.fixtureCopied),'  \n');
     assert.equal(writes.length,4);
-    await page.click('#inspect-prepared-approvals');
-    assert.equal(await page.inputValue('#approval-uuid'),writes.at(-1).approval_id);
+    await page.click('#nav-corrections');
+    await page.fill('#approval-uuid',writes.at(-1).approval_id);
     await page.locator('#approval-lookup button').click();
     await page.waitForFunction(()=>
       document.querySelector('#approval-detail').textContent.includes('umber'));
@@ -402,7 +407,7 @@ const assert=require('node:assert/strict');
     await page.unroute('**/personal-corrections/episodes');
     const instance=candidates.at(-1).binding.prepared_id;
     assert.equal((await page.request.post(process.argv[1]+'/__fixture/restart')).status(),200);
-    await page.click('#nav-settings');await page.waitForLoadState('networkidle');
+    await page.click('#nav-corrections');await page.waitForLoadState('networkidle');
     await page.click('#nav-workspace');await page.waitForLoadState('networkidle');
     assert.equal(await page.inputValue('#prepared-text'),'ochre parcel');
     assert.equal(candidates.at(-1).binding.prepared_id,instance);
@@ -590,11 +595,11 @@ REVIEW_CASES = (
       assert.equal(writes.length,0);
     }
     if(process.argv[2])await page.screenshot({path:process.argv[2]+'/234-omitted.png'});
-    await page.click('#nav-settings');await page.waitForLoadState('networkidle');
+    await page.click('#nav-corrections');await page.waitForLoadState('networkidle');
     assert.equal(await page.locator('#default-preparation-mode').count(),0);
     assert((await page.locator('.personal-corrections-settings').textContent())
       .includes('they never command replacement'));
-    if(process.argv[2])await page.locator('#settings-manager')
+    if(process.argv[2])await page.locator('#corrections-manager')
       .screenshot({path:process.argv[2]+'/234-settings.png'});
     console.log(JSON.stringify({passed:true,
       check:'unchecked automatic repair; omission diagnostics; no mode controls or writes'}));
@@ -634,7 +639,7 @@ REVIEW_CASES = (
         finished();
       });
       await page.click('#clear-text');await page.fill('#original-text','send umber parcel');
-      await waiting;await page.click('#nav-settings');
+      await waiting;await page.click('#nav-corrections');
       await page.waitForLoadState('domcontentloaded');
       await page.click('#personal-corrections-toggle');
       await page.waitForFunction(()=>

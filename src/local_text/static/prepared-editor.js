@@ -257,6 +257,7 @@
       this.active = false;
       this.latest = false;
       this.sequence = 0;
+      this.hasNotice = false;
       this.pending = null;
       this.lastApprovalId = null;
       this.saveState = document.querySelector("#prepared-save-state");
@@ -454,6 +455,7 @@
           const evidence = model.evidence();
           if (!evidence) {
             this.loseReview();
+            this.hasNotice = true;
             this.note.textContent = "Comparison limit: wording remains editable and copyable. Start a new passage for fresh save evidence.";
             this.render(); continue;
           }
@@ -522,6 +524,7 @@
               this.reviewState.delete(this.reviewState.keys().next().value);
               model.limited = true;
             }
+            this.hasNotice = model.limited || result.comparison_status !== "complete";
             this.note.textContent = model.limited
               ? "Lineage limit: affected regions cannot be saved. Independent changes remain reviewable; all wording stays editable and copyable."
               : result.comparison_status === "complete"
@@ -531,6 +534,7 @@
           } catch {
             if (model !== this.model || sequence !== this.sequence) continue;
             this.loseReview();
+            this.hasNotice = true;
             this.note.textContent = "Review unavailable. No save was attempted. Prepared remains editable and copyable.";
             this.render();
           }

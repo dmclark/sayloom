@@ -75,7 +75,7 @@ const assert = require('node:assert/strict');
     await page.waitForLoadState('networkidle');
     const outgoingBefore=requests.filter(r=>r.path==='/api/outgoing-state').length;
     const before=await output();
-    await page.click('#nav-settings');
+    await page.click('#nav-corrections');
     await page.waitForFunction(()=>document.querySelectorAll('#approvals-list li').length===20);
     assert(!(await page.locator('#approvals-list').textContent()).includes('umber'));
     assert(!requests.some(r=>r.path.startsWith('/api/personal-corrections/episodes/')));
@@ -147,10 +147,10 @@ const assert = require('node:assert/strict');
     await page.reload();
     assert.equal(await page.inputValue('#original-text'),'');
     assert.equal(await page.inputValue('#approval-uuid'),'');
-    await page.click('#nav-settings'); await inspect(frozen.approval_id);
+    await page.click('#nav-corrections'); await inspect(frozen.approval_id);
 
-    // Selected detail must not arrive after a newer selection, close, page or workspace.
-    for(const action of ['selection','close','pagination','workspace','input']) {
+    // Selected detail must not arrive after leaving for either other destination.
+    for(const action of ['selection','close','pagination','workspace','settings','input']) {
       let release; const gate=new Promise(resolve=>{release=resolve});
       let entered; const waiting=new Promise(resolve=>{entered=resolve});
       let completed; const finished=new Promise(resolve=>{completed=resolve});
@@ -168,14 +168,16 @@ const assert = require('node:assert/strict');
         await page.waitForFunction(()=>
           document.querySelector('#outgoing-kind').dataset.state==='disabled');
       }
+      if(action==='settings') await page.click('#nav-settings');
       if(action==='input') await page.fill('#approval-uuid',fixture.legacy);
       release(); await finished; await page.unroute('**/episodes/'+fixture.v3);
       await page.waitForLoadState('networkidle');
       assert(!(await detail.textContent()).includes(fixture.original));
       if(action==='workspace') {
         assert.equal(await page.inputValue('#original-text'),'newer work');
-        await page.click('#nav-settings');
+        await page.click('#nav-corrections');
       }
+      if(action==='settings') await page.click('#nav-corrections');
     }
     // Late list response cannot replace a newer page or reopen content after leaving.
     let release, entered, completed;
@@ -189,7 +191,7 @@ const assert = require('node:assert/strict');
     await page.click('#nav-workspace'); release(); await finished;
     await page.unroute('**/episodes?*'); await page.waitForLoadState('networkidle');
     assert.equal(await rows.count(),0);
-    await page.click('#nav-settings');
+    await page.click('#nav-corrections');
     await page.fill('#approval-uuid','00000000-0000-0000-0000-000000000098');
     await page.click('#approval-lookup button');
     await page.waitForFunction(()=>document.querySelector('#approval-detail-state')
@@ -208,7 +210,7 @@ const assert = require('node:assert/strict');
     await page.unroute('**/episodes/*');
     // Live editor v3 pending retry/late-result checks live in prepared_editing.py.
     // Historical v1/v2 inspection above stays read-only; no obsolete writer mock.
-    await page.click('#nav-settings');
+    await page.click('#nav-corrections');
     await page.route('**/episodes?*',route=>route.fulfill({json:{episodes:[],next_cursor:null}}));
     await page.click('#approvals-latest');
     await page.waitForFunction(()=>document.querySelector('#approvals-state')
@@ -271,7 +273,7 @@ const assert = require('node:assert/strict');
       document.querySelector(s).value).concat(document.querySelector('#outgoing-kind').textContent));
     const before=await output();
     const outgoingWrites=writes.filter(r=>r.path==='/api/outgoing-state').length;
-    await page.click('#nav-settings');
+    await page.click('#nav-corrections');
     await page.waitForSelector('.personal-correction-card');
     const initial=await profile();
     const target=initial.entries.find(e=>e.intended_term==='ochre');

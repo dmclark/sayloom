@@ -45,8 +45,13 @@
             <span class="utility-rail-icon" aria-hidden="true">▣</span>
             <span class="utility-rail-label">Workspace</span>
           </button>
-          <button id="nav-settings" class="utility-rail-item" type="button">
+          <button id="nav-corrections" class="utility-rail-item" type="button">
             <span class="utility-rail-index" aria-hidden="true">02</span>
+            <span class="utility-rail-icon" aria-hidden="true">≡</span>
+            <span class="utility-rail-label">Personal corrections</span>
+          </button>
+          <button id="nav-settings" class="utility-rail-item" type="button">
+            <span class="utility-rail-index" aria-hidden="true">03</span>
             <span class="utility-rail-icon" aria-hidden="true">◎</span>
             <span class="utility-rail-label">Settings</span>
           </button>
@@ -72,17 +77,6 @@
             </div>
             <footer class="panel-footer original-panel-footer">
               <span><strong id="original-count">0</strong> characters</span>
-              <div class="panel-footer-actions original-retry">
-                <span id="retry-cleanup-state" role="status"></span>
-                <button
-                  id="retry-cleanup"
-                  class="button button-quiet"
-                  type="button"
-                  aria-keyshortcuts="Meta+Enter Control+Enter"
-                  title="Retry failed preparation (⌘↵)"
-                  hidden
-                >Retry</button>
-              </div>
             </footer>
           </article>
 
@@ -108,15 +102,6 @@
                 <h2>Prepared</h2>
               </div>
               <div class="prepared-heading-actions">
-                <div id="cleanup-recovery" class="cleanup-recovery" hidden>
-                  <button
-                    id="cleanup-status"
-                    class="cleanup-status"
-                    type="button"
-                    aria-haspopup="dialog"
-                    aria-controls="error-details-dialog"
-                  >Cleanup unavailable</button>
-                </div>
                 <button
                   id="maximize-prepared"
                   class="panel-maximize"
@@ -127,29 +112,6 @@
               </div>
             </header>
             <div class="prepared-body">
-              <div class="cleanup-metadata">
-                <div id="cleanup-result" class="cleanup-result" hidden>
-                  <details id="cleanup-attempt-details" class="cleanup-attempt-details">
-                    <summary>Attempt details</summary>
-                    <ol id="cleanup-attempt-list" aria-label="Cleanup attempt details"></ol>
-                  </details>
-                  <span id="cleanup-result-status" class="cleanup-result-status" hidden></span>
-                </div>
-                <details id="cleanup-disclosure" class="cleanup-disclosure">
-                  <summary>
-                    <span class="cleanup-disclosure-label">Cleanup route</span>
-                    <span aria-hidden="true">—</span>
-                    <strong id="cleanup-disclosure-summary">Loading configuration…</strong>
-                  </summary>
-                  <div class="cleanup-disclosure-detail">
-                    <ol id="cleanup-route-list" aria-label="Configured cleanup route order"></ol>
-                    <p id="cleanup-processing-disclosure"></p>
-                    <p id="cleanup-fallback-disclosure"></p>
-                    <p id="cleanup-corpus-disclosure"></p>
-                    <p id="cleanup-validation-detail" class="cleanup-validation-detail" hidden></p>
-                  </div>
-                </details>
-              </div>
               <div id="prepared-display" class="editor-wrap">
                 <div id="prepared-highlights" class="prepared-highlights" aria-hidden="true" hidden></div>
                 <textarea
@@ -161,41 +123,77 @@
                   spellcheck="true"
                 ></textarea>
               </div>
-              <section
-                id="smart-repair-review"
-                class="smart-repair-review"
-                aria-labelledby="smart-repair-review-title"
-                hidden
-              >
-                <header>
-                  <div>
-                    <h3 id="smart-repair-review-title">Inspection</h3>
+              <aside class="prepared-flags" aria-label="Cleanup and inspection flags">
+                <div class="cleanup-metadata">
+                  <div id="cleanup-result" class="cleanup-result">
+                    <details id="cleanup-attempt-details" class="cleanup-attempt-details">
+                      <summary id="cleanup-status">Attempt details</summary>
+                      <div id="cleanup-recovery" hidden></div>
+                      <ol id="cleanup-attempt-list" aria-label="Cleanup attempt details"></ol>
+                      <details id="cleanup-disclosure" class="cleanup-disclosure">
+                        <summary>
+                          <span class="cleanup-disclosure-label">Cleanup route</span>
+                          <span aria-hidden="true">—</span>
+                          <strong id="cleanup-disclosure-summary">Loading configuration…</strong>
+                        </summary>
+                        <div class="cleanup-disclosure-detail">
+                          <ol id="cleanup-route-list" aria-label="Configured cleanup route order"></ol>
+                          <p id="cleanup-processing-disclosure"></p>
+                          <p id="cleanup-fallback-disclosure"></p>
+                          <p id="cleanup-corpus-disclosure"></p>
+                          <p id="cleanup-validation-detail" class="cleanup-validation-detail" hidden></p>
+                        </div>
+                      </details>
+                    </details>
+                    <span id="cleanup-result-status" class="cleanup-result-status" hidden></span>
                   </div>
-                  <strong id="smart-repair-summary">0 repairs</strong>
-                </header>
-                <p id="smart-repair-note" class="smart-repair-note">
-                  Edit Prepared for immediate use. Saving corrections is optional.
-                </p>
-                <div class="prepared-review-actions">
-                  <button id="check-corrections" class="button button-quiet" type="button">Check all</button>
-                  <button id="uncheck-corrections" class="button button-quiet" type="button">Uncheck all</button>
-                  <button id="save-corrections" class="button button-primary" type="button" disabled>Save selected corrections</button>
-                  <button id="retry-corrections" class="button button-quiet" type="button" hidden>Retry exact save</button>
-                  <button id="inspect-prepared-approvals" class="button button-quiet" type="button">Inspect saved approvals</button>
                 </div>
-                <p id="prepared-save-state" role="status" aria-live="polite"></p>
-                <details id="prepared-sentences" class="correction-details" hidden>
-                  <summary>Optional sentence evidence</summary>
-                  <p>Load the containing sentences for the first selected correction, or the first correction if none is selected. These are episode-level evidence, not reusable rules. Review each before saving.</p>
-                  <button id="load-sentence-previews" class="button button-quiet" type="button">Load sentence previews</button>
-                  <label><input id="retain-observed-sentence" type="checkbox" disabled> Include observed sentence</label>
-                  <textarea id="observed-sentence" aria-label="Observed sentence" rows="2" disabled></textarea>
-                  <label><input id="retain-intended-sentence" type="checkbox" disabled> Include intended sentence</label>
-                  <textarea id="intended-sentence" aria-label="Intended sentence" rows="2" disabled></textarea>
-                  <p id="sentence-review-state" role="status" aria-live="polite"></p>
-                </details>
-                <ol id="smart-repair-list" aria-label="Findings and applied repairs"></ol>
-              </section>
+                <div class="prepared-flag-actions">
+                  <button
+                    id="retry-cleanup"
+                    class="button button-quiet"
+                    type="button"
+                    aria-keyshortcuts="Meta+Enter Control+Enter"
+                    title="Retry failed preparation (⌘↵)"
+                    hidden
+                  >Retry Clean Up</button>
+                  <span id="retry-cleanup-state" role="status"></span>
+                </div>
+                <section
+                  id="smart-repair-review"
+                  class="smart-repair-review"
+                  aria-labelledby="smart-repair-review-title"
+                  hidden
+                >
+                  <header>
+                    <div>
+                      <h3 id="smart-repair-review-title">Inspection</h3>
+                    </div>
+                    <strong id="smart-repair-summary">0 repairs</strong>
+                  </header>
+                  <p id="smart-repair-note" class="smart-repair-note">
+                    Edit Prepared for immediate use. Saving corrections is optional.
+                  </p>
+                  <div class="prepared-review-actions">
+                    <button id="check-corrections" class="button button-quiet" type="button">Check all</button>
+                    <button id="uncheck-corrections" class="button button-quiet" type="button">Uncheck all</button>
+                    <button id="save-corrections" class="button button-primary" type="button" disabled>Save selected corrections</button>
+                    <button id="retry-corrections" class="button button-quiet" type="button" hidden>Retry exact save</button>
+                  </div>
+                  <p id="prepared-save-state" role="status" aria-live="polite"></p>
+                  <details id="prepared-sentences" class="correction-details" hidden>
+                    <summary>Optional sentence evidence</summary>
+                    <p>Load the containing sentences for the first selected correction, or the first correction if none is selected. These are episode-level evidence, not reusable rules. Review each before saving.</p>
+                    <button id="load-sentence-previews" class="button button-quiet" type="button">Load sentence previews</button>
+                    <label><input id="retain-observed-sentence" type="checkbox" disabled> Include observed sentence</label>
+                    <textarea id="observed-sentence" aria-label="Observed sentence" rows="2" disabled></textarea>
+                    <label><input id="retain-intended-sentence" type="checkbox" disabled> Include intended sentence</label>
+                    <textarea id="intended-sentence" aria-label="Intended sentence" rows="2" disabled></textarea>
+                    <p id="sentence-review-state" role="status" aria-live="polite"></p>
+                  </details>
+                  <ol id="smart-repair-list" aria-label="Findings and applied repairs"></ol>
+                </section>
+              </aside>
             </div>
             <footer class="panel-footer">
               <span><strong id="prepared-count">0</strong> characters</span>
@@ -206,18 +204,17 @@
           </article>
         </section>
 
-        <section id="settings-manager" class="settings-manager" aria-labelledby="settings-title" hidden>
+        <section id="corrections-manager" class="settings-manager" aria-labelledby="corrections-title" hidden>
           <div class="settings-sheet">
             <header class="setup-heading">
               <div>
-                <h2 id="settings-title">Settings</h2>
-                <label><input id="warn-discard" type="checkbox" checked> Warn before discarding Prepared edits</label>
+                <h2 id="corrections-title">Personal corrections</h2>
               </div>
             </header>
             <section class="settings-section personal-corrections-settings" aria-labelledby="personal-corrections-title">
               <div class="settings-section-heading">
                 <div>
-                  <h3 id="personal-corrections-title">Personal corrections</h3>
+                  <h3 id="personal-corrections-title">Saved corrections</h3>
                   <p>Save wording only through explicit Personal Correction review. Enabled saved mappings may inform preparation when their wording matches; they never command replacement. Inspect or delete saved corrections in this state below.</p>
                 </div>
                 <button id="personal-corrections-toggle" class="button" type="button">Enable Personal corrections</button>
@@ -249,6 +246,17 @@
               <button id="approval-close" class="button" type="button" hidden>Close private detail</button>
               <div id="approval-detail" role="group" aria-label="Selected approval detail"></div>
             </section>
+          </div>
+        </section>
+
+        <section id="settings-manager" class="settings-manager" aria-labelledby="settings-title" hidden>
+          <div class="settings-sheet">
+            <header class="setup-heading">
+              <div>
+                <h2 id="settings-title">Settings</h2>
+                <label><input id="warn-discard" type="checkbox" checked> Warn before discarding Prepared edits</label>
+              </div>
+            </header>
             <section class="settings-section target-settings" aria-labelledby="targets-title">
               <div class="settings-section-heading">
                 <div>
