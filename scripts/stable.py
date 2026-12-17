@@ -45,7 +45,9 @@ from managed_backups import (  # noqa: E402 - source checkout or pinned installe
     utc_now,
 )
 
-STABLE_PROTOCOL = 2
+# Pre-bundle protocol 2 controllers copy only stable.py, so they must reject this pinned
+# multi-file controller bundle before preparing or activating an installation.
+STABLE_PROTOCOL = 3
 MANAGED_BACKUP_PROTOCOL = 1
 PORT = 7532
 UPSTREAM = "https://github.com/dmclark/sayloom.git"

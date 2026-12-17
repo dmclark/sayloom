@@ -489,8 +489,9 @@ The port cannot be changed by reusing an existing installation. Use separate
 runtime, database, configuration, and command paths for disposable installations.
 Existing manifests without a port retain 7532 without being rewritten.
 
-The port-aware controller uses launcher protocol 2 and can read protocol-1
-installations. An older installed controller intentionally refuses automatic
+The bundled, port-aware controller uses launcher protocol 3 and can read protocol-1
+installations for reviewed adoption. Protocol-2 installations are refused.
+An older installed controller intentionally refuses automatic
 updates across launcher protocols; adopting this revision requires a separately
 reviewed controller upgrade, not a manual pull or an application restart.
 New installations also require a clean `main` checkout with the matching launcher
@@ -609,10 +610,20 @@ operation without an interactive prompt and should be used only after review.
 
 ### Adopt the new copied controller
 
-The installed controller is a copy outside the checkout. Protocol-1 controllers
-cannot perform the protocol-2 transition through ordinary update, even when a
-manually pulled checkout contains newer tooling. Do not reset that checkout,
-edit its manifest, overwrite the copied controller or reinstall over it.
+The installed controller is a copy outside the checkout. The pinned multi-file
+controller bundle declares launcher protocol 3. Pre-bundle protocol-2 controllers
+copy only `stable.py`, leaving its required backup/deletion modules absent.
+The protocol boundary makes those controllers refuse the candidate during
+install, update and clean-install before replacing the runtime or database.
+Fetching source or cloning a disposable candidate can still occur before refusal.
+Do not reset the installed checkout, edit its manifest, overwrite the copied
+controller or reinstall over it.
+
+Protocol-2 installations currently have no supported transition to protocol 3,
+including through this bootstrap. They fail closed and require a separately
+reviewed handover implementation. This boundary does not reconcile old backup
+safety catalogs, register databases for maintenance, or authorize populated
+correction-data migrations.
 
 Use standalone `scripts/stable-bootstrap.py` from the exact reviewed, published
 revision. Obtain that file independently of the managed checkout, verify its
@@ -629,7 +640,7 @@ The bootstrap independently acquires canonical source, checks the exact pin and
 its own file bytes, inventories the selected installation and previews backup
 and rollback locations before confirmation. It supports a protocol-1 manifest,
 newer protocol-1 copied controller, legacy literal configuration and mismatched
-protocol-2 checkout without inventing a historical recovery record. Unknown
+checkout without inventing a historical recovery record. Unsupported
 protocols fail closed. The original checkout is retained; adoption uses new
 source and dependencies. GitHub authentication and checkout-local dependencies
 are not required. The ordinary protocol guard remains in place.

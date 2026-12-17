@@ -435,7 +435,7 @@ def test_install_rejects_older_source_before_preparing_files(tmp_path, monkeypat
     upstream, checkout = application_pair(tmp_path)
     controller = upstream / "scripts/stable.py"
     controller.write_text(
-        controller.read_text().replace("STABLE_PROTOCOL = 2", "STABLE_PROTOCOL = 1")
+        controller.read_text().replace("STABLE_PROTOCOL = 3", "STABLE_PROTOCOL = 1")
     )
     git(upstream, "commit", "-am", "Synthetic older controller protocol")
     git(checkout, "pull", "--ff-only")
@@ -450,6 +450,79 @@ def test_install_rejects_older_source_before_preparing_files(tmp_path, monkeypat
     assert not (tmp_path / "home/.config/local-text/stable/environment.json").exists()
     assert not (tmp_path / "home/.local/share/local-text/stable/local-text.sqlite3").exists()
     assert not (tmp_path / "home/.config/raycast/scripts").exists()
+
+
+@pytest.mark.parametrize("operation", ["install", "update", "clean-install"])
+def test_pre_bundle_controller_refuses_bundle_candidate_before_replacement(
+    tmp_path, service_environment, operation
+):
+    upstream, checkout = application_pair(tmp_path)
+    candidate = (upstream / "scripts/stable.py").read_text()
+    # Execute the actual incident-era controller, not today's controller with a
+    # changed constant: its install/activate paths copy only stable.py.
+    historical = git(
+        REPOSITORY, "show", "ad59e6cc80a3bfd362b35e9361ce71ec886dd358:scripts/stable.py"
+    ) + "\n"
+    old = tmp_path / "old-controller.py"
+    old.write_text(historical)
+    (upstream / "scripts/stable.py").write_text(historical)
+    git(upstream, "commit", "-am", "Synthetic pre-bundle release")
+    git(checkout, "pull", "--ff-only")
+    root = tmp_path / "stable"
+    config = tmp_path / "environment.json"
+    config.write_text("{}\n")
+    config.chmod(0o600)
+    environment = {
+        **os.environ, "HOME": str(tmp_path / "home"),
+        **publication_environment(upstream, service_environment),
+    }
+
+    def invoke(*arguments):
+        return subprocess.run(
+            [*controller_command(old, maintenance=False), "--root", str(root),
+             "--checkout", str(checkout), "--upstream", CANONICAL, *arguments],
+            env=environment, input="", text=True, capture_output=True,
+        )
+
+    installation = (
+        "install", "--initialize", "--yes", "--reuse-existing",
+        "--database", str(tmp_path / "data.sqlite3"),
+        "--configuration", str(config), "--raycast-directory", str(tmp_path / "commands"),
+        "--port", (tmp_path / "port").read_text(),
+    )
+    if operation != "install":
+        prepared = invoke(*installation)
+        assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+        assert not (root / "managed_backups.py").exists()
+    (upstream / "scripts/stable.py").write_text(candidate)
+    git(upstream, "commit", "-am", "Synthetic bundled-controller release")
+    if operation == "install":
+        git(checkout, "pull", "--ff-only")
+    original_head = git(checkout, "rev-parse", "HEAD")
+    preserved = {
+        path: path.read_bytes()
+        for path in (config, tmp_path / "data.sqlite3", root / "stable.py",
+                     root / "installation.json")
+        if path.exists()
+    }
+    arguments = {
+        "install": installation,
+        "update": ("update", "--yes"),
+        "clean-install": ("--clean-install", "--confirm-clean-install"),
+    }[operation]
+    refused = invoke(*arguments)
+    assert refused.returncode != 0, refused.stdout + refused.stderr
+    assert "launcher protocol" in refused.stderr
+    assert {path: path.read_bytes() for path in preserved} == preserved
+    assert git(checkout, "rev-parse", "HEAD") == original_head
+    assert not (root / "maintenance.json").exists()
+    assert not (root / "last-update.json").exists()
+    assert not (root / "staging").exists()
+    assert not list(tmp_path.glob("data-clean-*.sqlite3"))
+    if operation == "install":
+        assert not (root / "installation.json").exists()
+        assert not (root / "environments").exists()
+        assert not (tmp_path / "data.sqlite3").exists()
 
 
 def test_relocated_controller_uses_pinned_siblings_even_in_directory_named_scripts(tmp_path):
@@ -2162,7 +2235,7 @@ def protocol_one_mismatch(tmp_path: Path, service_environment: dict):
     upstream, checkout = application_pair(tmp_path)
     controller = upstream / "scripts/stable.py"
     current = controller.read_text()
-    legacy = current.replace("STABLE_PROTOCOL = 2", "STABLE_PROTOCOL = 1")
+    legacy = current.replace("STABLE_PROTOCOL = 3", "STABLE_PROTOCOL = 1")
     prefix, rest = legacy.split("def configuration(path: Path) -> dict:\n", 1)
     _, suffix = rest.split("def environment(", 1)
     json_only = prefix + "def configuration(path: Path) -> dict:\n    return read_json(path)\n\n\n"
@@ -2245,7 +2318,7 @@ def protocol_one_mismatch(tmp_path: Path, service_environment: dict):
     assert started.returncode == 0, started.stdout + started.stderr
     prepare_maintenance(tmp_path / "data.sqlite3", tmp_path / "home", environment)
     controller.write_text(current)
-    git(upstream, "commit", "-am", "Synthetic protocol-2 target")
+    git(upstream, "commit", "-am", "Synthetic protocol-3 target")
     target = git(upstream, "rev-parse", "HEAD")
     for script in (old, root / "stable.py"):
         refused = invoke(script, "update", "--yes")
@@ -2293,7 +2366,7 @@ def test_external_bootstrap_adopts_three_version_mismatch_then_launches_and_upda
     )
     assert adopted.returncode == 0, adopted.stdout + adopted.stderr
     installed = json.loads((root / "installation.json").read_text())
-    assert installed["protocol"] == 2
+    assert installed["protocol"] == 3
     assert installed["commit"] == target
     assert installed["checkout"] != str(checkout)
     assert (tmp_path / "environment").read_bytes() == original[tmp_path / "environment"]
@@ -2449,7 +2522,7 @@ def test_bootstrap_interruption_preserves_original_and_has_explicit_recovery(
         )
         assert retried.returncode == 0, retried.stdout + retried.stderr
     installed = json.loads((root / "installation.json").read_text())
-    assert installed["protocol"] == 2
+    assert installed["protocol"] == 3
     assert installed["commit"] == target
     # Retrying an already completed invocation must not create another transaction.
     backups = sorted((root / "backups").iterdir())
@@ -2469,7 +2542,8 @@ def test_bootstrap_interruption_preserves_original_and_has_explicit_recovery(
 
 
 @pytest.mark.parametrize(
-    "reason", ["ci-unavailable", "unknown-protocol", "wrong-pin", "tampered-bootstrap"]
+    "reason",
+    ["ci-unavailable", "unknown-protocol", "protocol-two", "wrong-pin", "tampered-bootstrap"],
 )
 def test_bootstrap_refusal_does_not_interrupt_or_replace_original(
     tmp_path, service_environment, github_api, reason
@@ -2479,9 +2553,9 @@ def test_bootstrap_refusal_does_not_interrupt_or_replace_original(
     )
     if reason == "ci-unavailable":
         github_api["http_status"] = 503
-    elif reason == "unknown-protocol":
+    elif reason in {"unknown-protocol", "protocol-two"}:
         manifest = json.loads((root / "installation.json").read_text())
-        manifest["protocol"] = 99
+        manifest["protocol"] = 2 if reason == "protocol-two" else 99
         (root / "installation.json").write_text(json.dumps(manifest))
     elif reason == "wrong-pin":
         target = "0" * 40
@@ -2504,6 +2578,8 @@ def test_bootstrap_refusal_does_not_interrupt_or_replace_original(
         capture_output=True,
     )
     assert refused.returncode != 0
+    if reason == "protocol-two":
+        assert "unsupported Stable installation protocol" in refused.stderr
     assert {path: path.read_bytes() for path in original} == original
     assert not (root / "maintenance.json").exists()
     assert not (root / "last-update.json").exists()
@@ -2584,7 +2660,7 @@ def test_bootstrap_offers_confirmed_clean_install_after_populated_refusal(
     assert list((root / "backups").glob("*-transaction.json"))
     installed = json.loads((root / "installation.json").read_text())
     assert installed["database"] == str(fresh_databases[0])
-    assert installed["protocol"] == 2
+    assert installed["protocol"] == 3
     assert installed["commit"] == target
     assert database.read_bytes() == before
     with sqlite3.connect(database) as connection:
